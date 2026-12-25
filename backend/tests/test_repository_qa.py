@@ -555,5 +555,144 @@ class RepositoryQATests(unittest.TestCase):
                 db2.close()
 
 
+class CitationValidationRegressionTests(unittest.TestCase):
+    def setUp(self):
+        from models.repository_retrieval import RetrievedChunk
+
+        self.source_map = {
+            "S1": RetrievedChunk(
+                chunk_id=10,
+                file_path="backend/a.py",
+                language="python",
+                chunk_index=0,
+                start_line=1,
+                end_line=10,
+                score=0.9,
+                content="def a(): pass",
+            ),
+            "S2": RetrievedChunk(
+                chunk_id=11,
+                file_path="backend/b.py",
+                language="python",
+                chunk_index=0,
+                start_line=1,
+                end_line=8,
+                score=0.7,
+                content="def b(): pass",
+            ),
+            "S3": RetrievedChunk(
+                chunk_id=12,
+                file_path="backend/c.py",
+                language="python",
+                chunk_index=0,
+                start_line=5,
+                end_line=20,
+                score=0.6,
+                content="def c(): pass",
+            ),
+        }
+
+    def test_valid_inline_and_non_contiguous_numbering(self):
+        raw = json.dumps(
+            {
+                "answer": "Alpha lives here [S1] and gamma lives here [S3].",
+                "cited_sources": ["S1", "S3"],
+                "insufficient_evidence": False,
+            }
+        )
+        answer, sources, insufficient = parse_and_validate_qa_response(raw, self.source_map)
+        self.assertFalse(insufficient)
+        self.assertIn("[S1]", answer)
+        self.assertIn("[S3]", answer)
+        self.assertEqual([s.source_id for s in sources], ["S1", "S3"])
+        self.assertTrue(all(s.cited_inline for s in sources))
+
+    def test_duplicate_markers_are_deduplicated(self):
+        raw = json.dumps(
+            {
+                "answer": "Claim one [S1]. Claim two [S1]. Also [S3][S1].",
+                "cited_sources": ["S1", "S1", "S3"],
+                "insufficient_evidence": False,
+            }
+        )
+        _, sources, insufficient = parse_and_validate_qa_response(raw, self.source_map)
+        self.assertFalse(insufficient)
+        self.assertEqual([s.source_id for s in sources], ["S1", "S3"])
+
+    def test_hallucinated_single_and_grouped_markers_rejected(self):
+        from services.repository_qa_service import LLMMalformedResponseError
+
+        for answer_text, cited in [
+            ("Claim [S99].", ["S1"]),
+            ("Claim [S1, S99].", ["S1"]),
+            ("Claim [S1; S42].", ["S1"]),
+            ("Claim [S1].", ["S1", "S77"]),
+        ]:
+            raw = json.dumps(
+                {
+                    "answer": answer_text,
+                    "cited_sources": cited,
+                    "insufficient_evidence": False,
+                }
+            )
+            with self.assertRaises(LLMMalformedResponseError):
+                parse_and_validate_qa_response(raw, self.source_map)
+
+    def test_markdown_code_blocks_do_not_trigger_false_citation_errors(self):
+        raw = json.dumps(
+            {
+                "answer": (
+                    "Indexing handles slices safely [S1]. Example pattern: `[S99]`.\n"
+                    "```python\nitems = data[S0]\n# literal [S88]\n```"
+                ),
+                "cited_sources": ["S1"],
+                "insufficient_evidence": False,
+            }
+        )
+        answer, sources, insufficient = parse_and_validate_qa_response(raw, self.source_map)
+        self.assertFalse(insufficient)
+        self.assertEqual([s.source_id for s in sources], ["S1"])
+        self.assertTrue(sources[0].cited_inline)
+        self.assertIn("data[S0]", answer)
+
+    def test_sources_without_inline_markers_marked_supporting_only(self):
+        raw = json.dumps(
+            {
+                "answer": "Repository indexing builds chunks and persists metadata.",
+                "cited_sources": [" S1 ", "S3"],
+                "insufficient_evidence": False,
+            }
+        )
+        answer, sources, insufficient = parse_and_validate_qa_response(raw, self.source_map)
+        self.assertFalse(insufficient)
+        self.assertNotIn("[S1]", answer)  # Never fabricate inline markers
+        self.assertEqual([s.source_id for s in sources], ["S1", "S3"])
+        self.assertTrue(all(s.cited_inline is False for s in sources))
+
+    def test_empty_sources_and_no_markers_fails_closed(self):
+        raw = json.dumps(
+            {
+                "answer": "Some generic answer without evidence.",
+                "cited_sources": [],
+                "insufficient_evidence": False,
+            }
+        )
+        _, sources, insufficient = parse_and_validate_qa_response(raw, self.source_map)
+        self.assertTrue(insufficient)
+        self.assertEqual(sources, [])
+
+    def test_insufficient_evidence_drops_sources(self):
+        raw = json.dumps(
+            {
+                "answer": "Not enough evidence.",
+                "cited_sources": ["S1"],
+                "insufficient_evidence": True,
+            }
+        )
+        _, sources, insufficient = parse_and_validate_qa_response(raw, self.source_map)
+        self.assertTrue(insufficient)
+        self.assertEqual(sources, [])
+
+
 if __name__ == "__main__":
     unittest.main()

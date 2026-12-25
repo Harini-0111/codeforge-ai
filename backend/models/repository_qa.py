@@ -14,6 +14,7 @@ class RepositoryQASource(BaseModel):
     file_path: str
     start_line: int
     end_line: int
+    cited_inline: bool = True
 
 
 class RepositoryQAResponse(BaseModel):
