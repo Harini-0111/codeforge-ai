@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from models.project_analysis import ProjectAnalysis
 from models.repository_index import (
     RepositoryChunk,
+    RepositoryChunkDetailResponse,
     RepositoryIndex,
     RepositoryIndexResponse,
 )
@@ -835,6 +836,26 @@ def index_repository_analysis(
     return to_repository_index_response(record)
 
 
+MAX_CHUNK_PREVIEW_CHARS = 12_000
+
+
+class ChunkNotFoundError(LookupError):
+    """Raised when a chunk does not exist for the requested analysis."""
+
+
+class ChunkIndexNotReadyError(RuntimeError):
+    """Raised when requesting a chunk from an index that is not ready."""
+
+
+def _is_safe_relative_chunk_path(file_path: str) -> bool:
+    if not file_path or file_path.startswith(("/", "\\")):
+        return False
+    if len(file_path) >= 2 and file_path[1] == ":" and file_path[0].isalpha():
+        return False
+    parts = file_path.replace("\\", "/").split("/")
+    return ".." not in parts
+
+
 def get_repository_index(
     db: Session,
     analysis_id: int,
@@ -847,3 +868,69 @@ def get_repository_index(
     if not record:
         return None
     return to_repository_index_response(record)
+
+
+def get_repository_chunk(
+    db: Session,
+    analysis_id: int,
+    chunk_id: int,
+    max_chars: int = MAX_CHUNK_PREVIEW_CHARS,
+) -> RepositoryChunkDetailResponse:
+    """Return a bounded, read-only indexed source chunk scoped to analysis_id.
+
+    Never reads from the filesystem. Uses an authoritative join between
+    RepositoryChunk and RepositoryIndex so chunks from another analysis cannot
+    be leaked.
+    """
+    if analysis_id < 1 or chunk_id < 1:
+        raise ValueError("Invalid analysis or chunk identifier")
+
+    analysis = (
+        db.query(ProjectAnalysis)
+        .filter(ProjectAnalysis.id == analysis_id)
+        .first()
+    )
+    if not analysis:
+        raise AnalysisNotFoundError("Project analysis not found")
+
+    index = (
+        db.query(RepositoryIndex)
+        .filter(RepositoryIndex.analysis_id == analysis_id)
+        .first()
+    )
+    if not index:
+        raise ChunkNotFoundError("Repository index not found")
+
+    if index.status != "ready":
+        raise ChunkIndexNotReadyError(
+            "Repository index is not ready for chunk inspection"
+        )
+
+    chunk = (
+        db.query(RepositoryChunk)
+        .join(RepositoryIndex, RepositoryChunk.index_id == RepositoryIndex.id)
+        .filter(
+            RepositoryChunk.id == chunk_id,
+            RepositoryIndex.analysis_id == analysis_id,
+        )
+        .first()
+    )
+    if not chunk or not _is_safe_relative_chunk_path(chunk.file_path):
+        raise ChunkNotFoundError("Repository source chunk not found")
+
+    raw_content = chunk.content or ""
+    truncated = len(raw_content) > max_chars
+    bounded_content = raw_content[:max_chars] if truncated else raw_content
+
+    return RepositoryChunkDetailResponse(
+        chunk_id=chunk.id,
+        analysis_id=analysis_id,
+        index_id=index.id,
+        file_path=chunk.file_path,
+        language=chunk.language,
+        chunk_index=chunk.chunk_index,
+        start_line=chunk.start_line,
+        end_line=chunk.end_line,
+        content=bounded_content,
+        truncated=truncated,
+    )

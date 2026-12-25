@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -10,7 +10,10 @@ from models.project import (
     ProjectScanResponse,
 )
 from services.project_analysis_service import get_project_analysis, get_project_analyses
-from models.repository_index import RepositoryIndexResponse
+from models.repository_index import (
+    RepositoryChunkDetailResponse,
+    RepositoryIndexResponse,
+)
 from models.repository_qa import (
     RepositoryQARequest,
     RepositoryQAResponse,
@@ -36,6 +39,9 @@ from services.repository_retrieval_service import (
 from services.project_pipeline_service import analyze_project
 from services.repository_index_service import (
     AnalysisNotFoundError,
+    ChunkIndexNotReadyError,
+    ChunkNotFoundError,
+    get_repository_chunk,
     get_repository_index,
     index_repository_analysis,
 )
@@ -140,6 +146,26 @@ def fetch_project_index(
     if not index:
         raise HTTPException(status_code=404, detail="Repository index not found")
     return index
+
+
+@router.get(
+    "/api/projects/{analysis_id}/chunks/{chunk_id}",
+    response_model=RepositoryChunkDetailResponse,
+)
+def fetch_project_chunk(
+    analysis_id: int = Path(..., ge=1),
+    chunk_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+) -> RepositoryChunkDetailResponse:
+    """Return a bounded, read-only indexed source chunk scoped to an analysis."""
+    try:
+        return get_repository_chunk(db, analysis_id, chunk_id)
+    except (AnalysisNotFoundError, ChunkNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ChunkIndexNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post(

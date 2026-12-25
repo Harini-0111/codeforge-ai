@@ -100,3 +100,16 @@ class RepositoryIndexResponse(BaseModel):
     error_message: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class RepositoryChunkDetailResponse(BaseModel):
+    chunk_id: int
+    analysis_id: int
+    index_id: int
+    file_path: str
+    language: str
+    chunk_index: int
+    start_line: int
+    end_line: int
+    content: str
+    truncated: bool = False
