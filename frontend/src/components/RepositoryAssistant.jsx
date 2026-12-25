@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import '../styles/RepositoryAssistant.css';
+
+const LazyCodeBlock = lazy(() => import('./CodeBlock'));
 
 const MAX_QUESTION_LENGTH = 500;
 const GITHUB_CANONICAL_PATTERN = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -131,6 +133,45 @@ function formatLineRange(startLine, endLine) {
   return `Lines ${startLine}\u2013${endLine}`;
 }
 
+function mapChunkErrorMessage(err) {
+  if (!err?.response) {
+    return 'Unable to load source evidence right now. Check your connection and retry.';
+  }
+  const status = err.response.status;
+  if (status === 404) {
+    return 'This indexed source chunk is no longer available.';
+  }
+  if (status === 409) {
+    return 'The repository index must be rebuilt before inspecting source chunks.';
+  }
+  if (status === 400 || status === 422) {
+    return 'This citation does not reference a valid indexed chunk.';
+  }
+  return 'Could not load source evidence for this citation.';
+}
+
+const LANGUAGE_NORMALIZE_MAP = {
+  py: 'python',
+  js: 'javascript',
+  jsx: 'jsx',
+  ts: 'typescript',
+  tsx: 'tsx',
+  md: 'markdown',
+  yml: 'yaml',
+  sh: 'bash',
+  shell: 'bash',
+  txt: 'text',
+  plaintext: 'text',
+};
+
+function normalizePreviewLanguage(lang) {
+  if (!lang || typeof lang !== 'string') {
+    return 'text';
+  }
+  const lower = lang.trim().toLowerCase();
+  return LANGUAGE_NORMALIZE_MAP[lower] || lower;
+}
+
 export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
   const analysisId = analysis?.id ?? null;
 
@@ -144,11 +185,15 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
   const [askError, setAskError] = useState('');
   const [qaResponse, setQaResponse] = useState(null);
   const [copyState, setCopyState] = useState('idle'); // idle | copied | failed
+  const [expandedChunkIds, setExpandedChunkIds] = useState({});
+  const [chunkPreviews, setChunkPreviews] = useState({});
+  const [chunkCopyState, setChunkCopyState] = useState({});
 
   const activeAnalysisRef = useRef(analysisId);
   const statusAbortRef = useRef(null);
   const indexAbortRef = useRef(null);
   const askAbortRef = useRef(null);
+  const chunkAbortsRef = useRef(new Map());
   const requestSeqRef = useRef(0);
 
   useEffect(() => {
@@ -160,6 +205,7 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
 
     const controller = new AbortController();
     statusAbortRef.current = controller;
+    const chunkAborts = chunkAbortsRef.current;
     const seq = ++requestSeqRef.current;
 
     axios
@@ -204,6 +250,10 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
       controller.abort();
       indexAbortRef.current?.abort();
       askAbortRef.current?.abort();
+      for (const chunkController of chunkAborts.values()) {
+        chunkController.abort();
+      }
+      chunkAborts.clear();
     };
   }, [analysisId, apiBaseUrl]);
 
@@ -223,6 +273,13 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
     setAskError('');
     if (force) {
       setQaResponse(null);
+      for (const chunkController of chunkAbortsRef.current.values()) {
+        chunkController.abort();
+      }
+      chunkAbortsRef.current.clear();
+      setExpandedChunkIds({});
+      setChunkPreviews({});
+      setChunkCopyState({});
     }
 
     try {
@@ -288,6 +345,13 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
     setIsAsking(true);
     setAskError('');
     setQaResponse(null);
+    for (const chunkController of chunkAbortsRef.current.values()) {
+      chunkController.abort();
+    }
+    chunkAbortsRef.current.clear();
+    setExpandedChunkIds({});
+    setChunkPreviews({});
+    setChunkCopyState({});
 
     try {
       const response = await axios.post(
@@ -342,6 +406,110 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
     setQaResponse(null);
     setAskError('');
     setCopyState('idle');
+    for (const chunkController of chunkAbortsRef.current.values()) {
+      chunkController.abort();
+    }
+    chunkAbortsRef.current.clear();
+    setExpandedChunkIds({});
+    setChunkPreviews({});
+    setChunkCopyState({});
+  };
+
+  const fetchChunkPreview = async (chunkId) => {
+    if (!analysisId || !Number.isInteger(chunkId) || chunkId < 1) {
+      return;
+    }
+    const existingController = chunkAbortsRef.current.get(chunkId);
+    if (existingController) {
+      existingController.abort();
+    }
+    const controller = new AbortController();
+    chunkAbortsRef.current.set(chunkId, controller);
+    const targetAnalysisId = analysisId;
+
+    setChunkPreviews((prev) => ({
+      ...prev,
+      [chunkId]: { status: 'loading', data: null, error: '' },
+    }));
+
+    try {
+      const response = await axios.get(
+        `${apiBaseUrl}/api/projects/${targetAnalysisId}/chunks/${chunkId}`,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted || activeAnalysisRef.current !== targetAnalysisId) {
+        return;
+      }
+      const data = response.data;
+      if (
+        !data
+        || typeof data !== 'object'
+        || typeof data.content !== 'string'
+        || !isSafeRelativePath(data.file_path)
+      ) {
+        setChunkPreviews((prev) => ({
+          ...prev,
+          [chunkId]: {
+            status: 'error',
+            data: null,
+            error: 'Received an unexpected source preview payload.',
+          },
+        }));
+        return;
+      }
+      setChunkPreviews((prev) => ({
+        ...prev,
+        [chunkId]: { status: 'ready', data, error: '' },
+      }));
+    } catch (err) {
+      if (isCanceledError(err) || activeAnalysisRef.current !== targetAnalysisId) {
+        return;
+      }
+      setChunkPreviews((prev) => ({
+        ...prev,
+        [chunkId]: { status: 'error', data: null, error: mapChunkErrorMessage(err) },
+      }));
+    } finally {
+      if (chunkAbortsRef.current.get(chunkId) === controller) {
+        chunkAbortsRef.current.delete(chunkId);
+      }
+    }
+  };
+
+  const handleToggleChunkPreview = (chunkId) => {
+    if (!Number.isInteger(chunkId) || chunkId < 1) {
+      return;
+    }
+    const isCurrentlyOpen = Boolean(expandedChunkIds[chunkId]);
+    setExpandedChunkIds((prev) => ({
+      ...prev,
+      [chunkId]: !isCurrentlyOpen,
+    }));
+    if (!isCurrentlyOpen) {
+      const entry = chunkPreviews[chunkId];
+      if (!entry || entry.status === 'idle') {
+        fetchChunkPreview(chunkId);
+      }
+    }
+  };
+
+  const handleCopyChunk = async (chunkId, content) => {
+    if (!content || !navigator.clipboard?.writeText) {
+      setChunkCopyState((prev) => ({ ...prev, [chunkId]: 'failed' }));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(content);
+      setChunkCopyState((prev) => ({ ...prev, [chunkId]: 'copied' }));
+      window.setTimeout(() => {
+        setChunkCopyState((prev) => ({ ...prev, [chunkId]: 'idle' }));
+      }, 1800);
+    } catch {
+      setChunkCopyState((prev) => ({ ...prev, [chunkId]: 'failed' }));
+      window.setTimeout(() => {
+        setChunkCopyState((prev) => ({ ...prev, [chunkId]: 'idle' }));
+      }, 1800);
+    }
   };
 
   if (!analysisId) {
@@ -596,31 +764,152 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
               <ul>
                 {sources.map((source) => {
                   const githubUrl = buildGithubSourceUrl(analysis, source);
+                  const hasValidChunkId = Number.isInteger(source.chunk_id) && source.chunk_id >= 1;
+                  const isExpanded = hasValidChunkId && Boolean(expandedChunkIds[source.chunk_id]);
+                  const preview = hasValidChunkId ? chunkPreviews[source.chunk_id] : null;
+                  const previewId = `repo-source-preview-${source.source_id}`;
+                  const snippetCopyStatus = hasValidChunkId ? (chunkCopyState[source.chunk_id] || 'idle') : 'idle';
+
                   return (
                     <li key={source.source_id} className="repo-source-item">
-                      <span className="repo-source-id">[{source.source_id}]</span>
-                      <div className="repo-source-meta">
-                        {githubUrl ? (
-                          <a
-                            href={githubUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="repo-source-link"
+                      <div className="repo-source-row">
+                        <span className="repo-source-id">[{source.source_id}]</span>
+                        <div className="repo-source-meta">
+                          {githubUrl ? (
+                            <a
+                              href={githubUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="repo-source-link"
+                            >
+                              {source.file_path}
+                            </a>
+                          ) : (
+                            <span className="repo-source-path">{source.file_path}</span>
+                          )}
+                          <div className="repo-source-details">
+                            <span className="repo-source-lines">
+                              {formatLineRange(source.start_line, source.end_line)}
+                            </span>
+                            {githubUrl && (
+                              <span className="repo-source-badge">GitHub commit</span>
+                            )}
+                            {!hasValidChunkId && (
+                              <span className="repo-source-badge">Preview unavailable</span>
+                            )}
+                          </div>
+                        </div>
+                        {hasValidChunkId && (
+                          <button
+                            type="button"
+                            className="repo-assistant-secondary-btn repo-source-toggle-btn"
+                            aria-expanded={isExpanded}
+                            aria-controls={previewId}
+                            onClick={() => handleToggleChunkPreview(source.chunk_id)}
                           >
-                            {source.file_path}
-                          </a>
-                        ) : (
-                          <span className="repo-source-path">{source.file_path}</span>
+                            {isExpanded ? 'Hide code' : 'Inspect code'}
+                          </button>
                         )}
-                        <div className="repo-source-details">
-                          <span className="repo-source-lines">
-                            {formatLineRange(source.start_line, source.end_line)}
-                          </span>
-                          {githubUrl && (
-                            <span className="repo-source-badge">GitHub commit</span>
+                      </div>
+
+                      {isExpanded && (
+                        <div
+                          id={previewId}
+                          className="repo-source-preview"
+                          role="region"
+                          aria-label={`Source evidence for ${source.file_path}`}
+                        >
+                          {(!preview || preview.status === 'loading') && (
+                            <div className="cf-skeleton-stack" role="status" aria-label="Loading source evidence">
+                              <div className="cf-skeleton cf-skeleton-line is-short" />
+                              <div className="cf-skeleton cf-skeleton-line" />
+                              <div className="cf-skeleton cf-skeleton-line is-medium" />
+                            </div>
+                          )}
+
+                          {preview?.status === 'error' && (
+                            <div className="repo-source-preview-error" role="alert">
+                              <span>{preview.error}</span>
+                              <button
+                                type="button"
+                                className="repo-assistant-secondary-btn"
+                                onClick={() => fetchChunkPreview(source.chunk_id)}
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          )}
+
+                          {preview?.status === 'ready' && preview.data && (
+                            <>
+                              <div className="repo-source-preview-toolbar">
+                                <div className="repo-source-details">
+                                  <span className="repo-source-badge">
+                                    {preview.data.language || 'text'}
+                                  </span>
+                                  <span className="repo-source-lines">
+                                    {formatLineRange(preview.data.start_line, preview.data.end_line)}
+                                  </span>
+                                  {preview.data.truncated && (
+                                    <span className="repo-source-badge repo-source-badge-warn">
+                                      Truncated preview
+                                    </span>
+                                  )}
+                                </div>
+                                {preview.data.content.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="repo-assistant-secondary-btn"
+                                    onClick={() => handleCopyChunk(source.chunk_id, preview.data.content)}
+                                  >
+                                    {snippetCopyStatus === 'copied'
+                                      ? 'Copied'
+                                      : snippetCopyStatus === 'failed'
+                                        ? 'Copy failed'
+                                        : 'Copy snippet'}
+                                  </button>
+                                )}
+                              </div>
+                              {preview.data.content.length === 0 ? (
+                                <p className="repo-source-preview-empty">
+                                  This indexed chunk contains no source text.
+                                </p>
+                              ) : (
+                                <div className="repo-source-code-wrap">
+                                  <Suspense
+                                    fallback={(
+                                      <pre className="repo-source-code-fallback">
+                                        <code>{preview.data.content}</code>
+                                      </pre>
+                                    )}
+                                  >
+                                    <LazyCodeBlock
+                                      language={normalizePreviewLanguage(preview.data.language)}
+                                      showLineNumbers
+                                      startingLineNumber={preview.data.start_line}
+                                      customStyle={{
+                                        margin: 0,
+                                        padding: '10px 12px',
+                                        borderRadius: 0,
+                                        fontSize: '12px',
+                                        lineHeight: 1.55,
+                                        background: 'transparent',
+                                      }}
+                                      codeTagProps={{
+                                        style: {
+                                          background: 'transparent',
+                                        },
+                                      }}
+                                    >
+                                      {preview.data.content}
+                                    </LazyCodeBlock>
+                                  </Suspense>
+                                </div>
+                              )}
+                            </>
                           )}
                         </div>
-                      </div>
+                      )}
                     </li>
                   );
                 })}

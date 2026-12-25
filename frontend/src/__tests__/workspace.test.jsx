@@ -561,4 +561,128 @@ describe('RepositoryAssistant states & citations (mocked API)', () => {
     });
     expect(screen.queryByRole('link', { name: 'backend/scan.py' })).not.toBeInTheDocument();
   });
+
+  it('expands citation source previews, caches results, handles error/retry, empty, truncation, and invalid chunk_id', async () => {
+    const user = userEvent.setup();
+
+    axios.get.mockImplementation((url) => {
+      if (url.endsWith('/api/projects/1/index')) {
+        return Promise.resolve({
+          data: {
+            status: 'ready',
+            truncated: false,
+            indexed_files_count: 10,
+            total_chunks: 20,
+          },
+        });
+      }
+      if (url.endsWith('/api/projects/1/chunks/101')) {
+        return Promise.resolve({
+          data: {
+            chunk_id: 101,
+            analysis_id: 1,
+            index_id: 1,
+            file_path: 'backend/service.py',
+            language: 'python',
+            chunk_index: 0,
+            start_line: 10,
+            end_line: 12,
+            content: 'def run_scan():\n    return True',
+            truncated: true,
+          },
+        });
+      }
+      if (url.endsWith('/api/projects/1/chunks/102')) {
+        return Promise.resolve({
+          data: {
+            chunk_id: 102,
+            analysis_id: 1,
+            index_id: 1,
+            file_path: 'backend/empty.py',
+            language: 'python',
+            chunk_index: 0,
+            start_line: 1,
+            end_line: 1,
+            content: '',
+            truncated: false,
+          },
+        });
+      }
+      if (url.endsWith('/api/projects/1/chunks/103')) {
+        return Promise.reject({ response: { status: 404, data: { detail: 'Not found' } } });
+      }
+      return Promise.reject({ response: { status: 404 } });
+    });
+
+    axios.post.mockResolvedValueOnce({
+      data: {
+        analysis_id: 1,
+        question: 'How does scan work?',
+        answer: 'Handled in [S1], [S2], [S3], and [S4].',
+        sources: [
+          { source_id: 'S1', chunk_id: 101, file_path: 'backend/service.py', start_line: 10, end_line: 12 },
+          { source_id: 'S2', chunk_id: 102, file_path: 'backend/empty.py', start_line: 1, end_line: 1 },
+          { source_id: 'S3', chunk_id: 103, file_path: 'backend/missing.py', start_line: 5, end_line: 8 },
+          { source_id: 'S4', chunk_id: 0, file_path: 'backend/bad.py', start_line: 1, end_line: 2 },
+        ],
+        insufficient_evidence: false,
+        index_truncated: false,
+        retrieval_truncated: false,
+      },
+    });
+
+    render(
+      <RepositoryAssistant
+        analysis={SAMPLE_PROJECTS[0]}
+        apiBaseUrl="http://127.0.0.1:8000"
+      />,
+    );
+
+    const textarea = await screen.findByLabelText('Ask about this repository');
+    await user.type(textarea, 'How does scan work?');
+    await user.click(screen.getByRole('button', { name: 'Ask Repository' }));
+
+    await screen.findByText('backend/service.py');
+    // Invalid chunk_id disables preview honestly
+    expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
+
+    // Expand S1 (valid truncated chunk) -> fetches once, renders code & copy button
+    const inspectBtns = screen.getAllByRole('button', { name: 'Inspect code' });
+    expect(inspectBtns).toHaveLength(3);
+    await user.click(inspectBtns[0]);
+    expect(await screen.findByText('Truncated preview')).toBeInTheDocument();
+    expect(await screen.findByText(/run_scan/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy snippet' })).toBeInTheDocument();
+
+    // Collapse and re-expand S1 -> uses cache (no duplicate network fetch)
+    await user.click(screen.getByRole('button', { name: 'Hide code' }));
+    await user.click(screen.getAllByRole('button', { name: 'Inspect code' })[0]);
+    const chunk101Calls = axios.get.mock.calls.filter(([u]) => u.endsWith('/chunks/101')).length;
+    expect(chunk101Calls).toBe(1);
+
+    // Expand S2 (empty chunk)
+    await user.click(screen.getAllByRole('button', { name: 'Inspect code' })[0]);
+    expect(await screen.findByText('This indexed chunk contains no source text.')).toBeInTheDocument();
+
+    // Expand S3 (error -> retry succeeds)
+    await user.click(screen.getByRole('button', { name: 'Inspect code' }));
+    expect(await screen.findByText('This indexed source chunk is no longer available.')).toBeInTheDocument();
+    const retryBtn = screen.getByRole('button', { name: 'Retry' });
+    axios.get.mockResolvedValueOnce({
+      data: {
+        chunk_id: 103,
+        analysis_id: 1,
+        index_id: 1,
+        file_path: 'backend/missing.py',
+        language: 'python',
+        chunk_index: 0,
+        start_line: 5,
+        end_line: 6,
+        content: 'recovered = True',
+        truncated: false,
+      },
+    });
+    await user.click(retryBtn);
+    expect(await screen.findByText(/recovered/)).toBeInTheDocument();
+  });
 });
