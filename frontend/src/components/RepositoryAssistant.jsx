@@ -522,6 +522,7 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
   const sources = Array.isArray(qaResponse?.sources)
     ? qaResponse.sources.filter((src) => src && isSafeRelativePath(src.file_path))
     : [];
+  const hasAnyInlineCitation = sources.some((src) => src.cited_inline !== false);
 
   const renderStatusBadge = () => {
     if (isIndexing) {
@@ -761,6 +762,11 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
           {!qaResponse.insufficient_evidence && sources.length > 0 && (
             <div className="repo-assistant-sources">
               <h5>Sources</h5>
+              {!hasAnyInlineCitation && (
+                <p className="repo-assistant-helper" style={{ marginBottom: 'var(--space-2)' }}>
+                  Supporting sources are listed below; the generated answer did not include inline [S#] markers.
+                </p>
+              )}
               <ul>
                 {sources.map((source) => {
                   const githubUrl = buildGithubSourceUrl(analysis, source);
@@ -769,6 +775,7 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
                   const preview = hasValidChunkId ? chunkPreviews[source.chunk_id] : null;
                   const previewId = `repo-source-preview-${source.source_id}`;
                   const snippetCopyStatus = hasValidChunkId ? (chunkCopyState[source.chunk_id] || 'idle') : 'idle';
+                  const isSupportingOnly = source.cited_inline === false;
 
                   return (
                     <li key={source.source_id} className="repo-source-item">
@@ -791,6 +798,9 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
                             <span className="repo-source-lines">
                               {formatLineRange(source.start_line, source.end_line)}
                             </span>
+                            {isSupportingOnly && (
+                              <span className="repo-source-badge">Supporting context</span>
+                            )}
                             {githubUrl && (
                               <span className="repo-source-badge">GitHub commit</span>
                             )}

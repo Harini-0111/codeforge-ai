@@ -157,9 +157,7 @@ describe('CodeForge workspace (mocked API)', () => {
       },
     });
     await user.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => {
-      expect(screen.getByText('Looks clean.')).toBeInTheDocument();
-    });
+    expect(await screen.findByText('Looks clean.', {}, { timeout: 3000 })).toBeInTheDocument();
     expect(axios.post).toHaveBeenCalledWith(
       expect.stringContaining('/api/review'),
       expect.objectContaining({ code: 'print(1)' }),
@@ -684,5 +682,63 @@ describe('RepositoryAssistant states & citations (mocked API)', () => {
     });
     await user.click(retryBtn);
     expect(await screen.findByText(/recovered/)).toBeInTheDocument();
+  });
+
+  it('labels supporting context honestly when answer omits inline citation markers', async () => {
+    const user = userEvent.setup();
+
+    axios.get.mockResolvedValueOnce({
+      data: { status: 'ready', truncated: false, indexed_files_count: 4, total_chunks: 6 },
+    });
+    axios.post.mockResolvedValueOnce({
+      data: {
+        analysis_id: 2,
+        question: 'How does routing work?',
+        answer: 'Routing is registered in the backend app.',
+        sources: [
+          {
+            source_id: 'S1',
+            chunk_id: 21,
+            file_path: 'src/routes.js',
+            start_line: 1,
+            end_line: 14,
+            cited_inline: false,
+          },
+          {
+            source_id: 'S3',
+            chunk_id: 22,
+            file_path: 'src/app.js',
+            start_line: 20,
+            end_line: 40,
+            cited_inline: false,
+          },
+        ],
+        insufficient_evidence: false,
+        index_truncated: false,
+        retrieval_truncated: false,
+      },
+    });
+
+    render(
+      <RepositoryAssistant
+        analysis={SAMPLE_PROJECTS[1]}
+        apiBaseUrl="http://127.0.0.1:8000"
+      />,
+    );
+
+    const textarea = await screen.findByLabelText('Ask about this repository');
+    await user.type(textarea, 'How does routing work?');
+    await user.click(screen.getByRole('button', { name: 'Ask Repository' }));
+
+    expect(
+      await screen.findByText(/did not include inline \[S#\] markers/i),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('Supporting context')).toHaveLength(2);
+    expect(screen.getByText('[S1]')).toBeInTheDocument();
+    expect(screen.getByText('[S3]')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'src/routes.js' })).toHaveAttribute(
+      'href',
+      'https://github.com/octocat/sample-gh/blob/0123456789abcdef0123456789abcdef01234567/src/routes.js#L1-L14',
+    );
   });
 });

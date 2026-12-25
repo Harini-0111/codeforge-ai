@@ -1,10 +1,8 @@
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { CopyIcon } from './Icons';
 import { formatTimestamp } from '../utils/format';
 
-const LazyCodeBlock = lazy(() => import('./CodeBlock'));
+const LazyMarkdownView = lazy(() => import('./MarkdownView'));
 
 const LANGUAGE_OPTIONS = [
   { value: '', label: 'Auto-detect' },
@@ -204,36 +202,11 @@ export default function CodeReviewWorkspace({
 
           {!isLoading && review && (
             <div className="cf-markdown">
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={{
-                  code({ inline, className, children, ...props }) {
-                    const match = /language-(\w+)/.exec(className || '');
-                    if (!inline && match) {
-                      return (
-                        <Suspense
-                          fallback={(
-                            <pre className="cf-pre-block">
-                              <code>{String(children).replace(/\n$/, '')}</code>
-                            </pre>
-                          )}
-                        >
-                          <LazyCodeBlock language={match[1]} {...props}>
-                            {String(children).replace(/\n$/, '')}
-                          </LazyCodeBlock>
-                        </Suspense>
-                      );
-                    }
-                    return (
-                      <code className={className} {...props}>
-                        {children}
-                      </code>
-                    );
-                  },
-                }}
+              <Suspense
+                fallback={<pre className="cf-pre-block">{review.review || 'No review content returned.'}</pre>}
               >
-                {review.review || 'No review content returned.'}
-              </ReactMarkdown>
+                <LazyMarkdownView content={review.review} />
+              </Suspense>
             </div>
           )}
         </div>

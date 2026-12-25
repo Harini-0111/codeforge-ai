@@ -1,6 +1,4 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { RefreshIcon } from './Icons';
 import {
   buildSnippet,
@@ -9,7 +7,7 @@ import {
   formatTimestamp,
 } from '../utils/format';
 
-const LazyCodeBlock = lazy(() => import('./CodeBlock'));
+const LazyMarkdownView = lazy(() => import('./MarkdownView'));
 
 export default function HistoryWorkspace({
   history,
@@ -180,36 +178,11 @@ export default function HistoryWorkspace({
                   <div>
                     <p className="cf-label">Review output</p>
                     <div className="cf-markdown-box cf-markdown">
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        components={{
-                          code({ inline, className, children, ...props }) {
-                            const match = /language-(\w+)/.exec(className || '');
-                            if (!inline && match) {
-                              return (
-                                <Suspense
-                                  fallback={(
-                                    <pre className="cf-pre-block">
-                                      <code>{String(children).replace(/\n$/, '')}</code>
-                                    </pre>
-                                  )}
-                                >
-                                  <LazyCodeBlock language={match[1]} {...props}>
-                                    {String(children).replace(/\n$/, '')}
-                                  </LazyCodeBlock>
-                                </Suspense>
-                              );
-                            }
-                            return (
-                              <code className={className} {...props}>
-                                {children}
-                              </code>
-                            );
-                          },
-                        }}
+                      <Suspense
+                        fallback={<pre className="cf-pre-block">{selectedReview.review || 'No review content returned.'}</pre>}
                       >
-                        {selectedReview.review || 'No review content returned.'}
-                      </ReactMarkdown>
+                        <LazyMarkdownView content={selectedReview.review} />
+                      </Suspense>
                     </div>
                   </div>
                 </>
