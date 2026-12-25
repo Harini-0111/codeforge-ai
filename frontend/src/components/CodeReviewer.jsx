@@ -47,6 +47,27 @@ function isCanceledError(err) {
 export default function CodeReviewer() {
   const [activeView, setActiveView] = useState('review');
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('cf-theme');
+      return saved === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      window.localStorage.setItem('cf-theme', theme);
+    } catch {
+      // ignore storage errors in restricted contexts
+    }
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+  };
 
   // Code review state
   const [code, setCode] = useState('');
@@ -360,6 +381,8 @@ export default function CodeReviewer() {
       subtitle={meta.subtitle}
       activeAnalysis={activeAnalysis}
       onOpenCommandPalette={() => setIsPaletteOpen(true)}
+      theme={theme}
+      onToggleTheme={handleToggleTheme}
     >
       {activeView === 'overview' && (
         <Suspense fallback={<div className="cf-alert cf-alert-info" role="status">Loading overview...</div>}>

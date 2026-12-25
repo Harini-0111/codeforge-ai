@@ -3,7 +3,7 @@
   overflow: hidden;
   --spotlight-x: 50%;
   --spotlight-y: 50%;
-  --spotlight-color: rgba(37, 99, 235, 0.08);
+  --spotlight-color: var(--spotlight-default);
 }
 
 .cf-spotlight-card::before {
@@ -14,10 +14,11 @@
   opacity: 0;
   transition: opacity var(--motion-normal) var(--motion-ease);
   background: radial-gradient(
-    360px circle at var(--spotlight-x) var(--spotlight-y),
+    420px circle at var(--spotlight-x) var(--spotlight-y),
     var(--spotlight-color),
-    transparent 55%
+    transparent 60%
   );
+  z-index: 0;
 }
 
 .cf-spotlight-card:hover::before {

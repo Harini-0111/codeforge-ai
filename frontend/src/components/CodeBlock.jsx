@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react';
 import { PrismLight as SyntaxHighlighter } from 'react-syntax-highlighter';
-import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import bash from 'react-syntax-highlighter/dist/esm/languages/prism/bash';
 import c from 'react-syntax-highlighter/dist/esm/languages/prism/c';
 import cpp from 'react-syntax-highlighter/dist/esm/languages/prism/cpp';
@@ -58,14 +59,37 @@ const LANGUAGE_ALIASES = {
   cs: 'csharp',
 };
 
+function readActiveTheme() {
+  if (typeof document === 'undefined') {
+    return 'dark';
+  }
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
 export default function CodeBlock({ language, children, ...props }) {
+  const [theme, setTheme] = useState(readActiveTheme);
+
+  useEffect(() => {
+    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') {
+      return undefined;
+    }
+    const observer = new MutationObserver(() => {
+      setTheme(readActiveTheme());
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
   const normalized = typeof language === 'string' ? language.trim().toLowerCase() : '';
   const resolved = LANGUAGE_ALIASES[normalized] || normalized;
   const supportedLanguage = LANGUAGES.some(([name]) => name === resolved) ? resolved : undefined;
 
   return (
     <SyntaxHighlighter
-      style={oneLight}
+      style={theme === 'light' ? oneLight : oneDark}
       language={supportedLanguage}
       PreTag="div"
       {...props}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AssistantIcon } from './Icons';
+import { AssistantIcon, FileCodeIcon, FolderIcon } from './Icons';
 import RepositoryAssistant from './RepositoryAssistant';
 import {
   formatConfidence,
@@ -225,6 +225,9 @@ export default function ProjectsWorkspace({
       {!isProjectLoading && !projectScan && (
         <section className="cf-panel">
           <div className="cf-empty">
+            <span className="cf-empty-icon" aria-hidden="true">
+              <FolderIcon size={18} />
+            </span>
             <p className="cf-empty-title">No project selected</p>
             <p>Choose a source above to run a new analysis, or select an existing analysis from History or Overview.</p>
           </div>
@@ -299,11 +302,11 @@ export default function ProjectsWorkspace({
                 <div className="cf-mini-card">
                   <h4>Languages</h4>
                   {projectScan.languages?.length > 0 ? (
-                    <ul>
+                    <div className="cf-tag-cloud">
                       {projectScan.languages.map((lang) => (
-                        <li key={lang}><span>{lang}</span></li>
+                        <span key={lang} className="cf-badge">{lang}</span>
                       ))}
-                    </ul>
+                    </div>
                   ) : (
                     <span className="cf-field-hint">None detected</span>
                   )}
@@ -313,12 +316,22 @@ export default function ProjectsWorkspace({
                   <h4>Frameworks</h4>
                   {projectScan.framework_confidence?.length > 0 ? (
                     <ul>
-                      {projectScan.framework_confidence.map((fw) => (
-                        <li key={fw.name}>
-                          <span>{fw.name}</span>
-                          <span className="cf-badge cf-badge-accent">{formatConfidence(fw.confidence)}</span>
-                        </li>
-                      ))}
+                      {projectScan.framework_confidence.map((fw) => {
+                        const pct = Math.max(0, Math.min(100, Math.round((fw.confidence || 0) * 100)));
+                        return (
+                          <li key={fw.name}>
+                            <div className="cf-fw-item">
+                              <div className="cf-fw-row">
+                                <span>{fw.name}</span>
+                                <span className="cf-badge cf-badge-accent">{formatConfidence(fw.confidence)}</span>
+                              </div>
+                              <div className="cf-progress-track" aria-hidden="true">
+                                <div className="cf-progress-fill" style={{ width: `${pct}%` }} />
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ul>
                   ) : (
                     <span className="cf-field-hint">None detected</span>
@@ -328,11 +341,11 @@ export default function ProjectsWorkspace({
                 <div className="cf-mini-card">
                   <h4>Package managers</h4>
                   {projectScan.package_managers?.length > 0 ? (
-                    <ul>
+                    <div className="cf-tag-cloud">
                       {projectScan.package_managers.map((mgr) => (
-                        <li key={mgr}><span>{mgr}</span></li>
+                        <span key={mgr} className="cf-badge cf-input-mono">{mgr}</span>
                       ))}
-                    </ul>
+                    </div>
                   ) : (
                     <span className="cf-field-hint">None detected</span>
                   )}
@@ -359,7 +372,12 @@ export default function ProjectsWorkspace({
                   {projectScan.important_files?.length > 0 ? (
                     <ul>
                       {projectScan.important_files.map((item) => (
-                        <li key={item}><code>{item}</code></li>
+                        <li key={item}>
+                          <span className="cf-file-row">
+                            <FileCodeIcon size={13} />
+                            <span>{item}</span>
+                          </span>
+                        </li>
                       ))}
                     </ul>
                   ) : (
@@ -372,7 +390,12 @@ export default function ProjectsWorkspace({
                   {projectScan.entry_points?.length > 0 ? (
                     <ul>
                       {projectScan.entry_points.map((entry) => (
-                        <li key={entry}><code>{entry}</code></li>
+                        <li key={entry}>
+                          <span className="cf-file-row">
+                            <FileCodeIcon size={13} />
+                            <span>{entry}</span>
+                          </span>
+                        </li>
                       ))}
                     </ul>
                   ) : (

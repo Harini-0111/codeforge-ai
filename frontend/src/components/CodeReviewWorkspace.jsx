@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useRef, useState } from 'react';
-import { CopyIcon } from './Icons';
+import { CopyIcon, SparkIcon } from './Icons';
 import { formatTimestamp } from '../utils/format';
 
 const LazyMarkdownView = lazy(() => import('./MarkdownView'));
@@ -78,9 +78,16 @@ export default function CodeReviewWorkspace({
     <div className="cf-review-grid">
       <section className="cf-panel cf-review-pane" aria-label="Source code editor">
         <div className="cf-panel-header">
-          <label htmlFor="codeInput" className="cf-panel-title">
-            Source code
-          </label>
+          <div className="cf-inline-actions">
+            <span className="cf-window-dots" aria-hidden="true">
+              <span className="cf-window-dot" />
+              <span className="cf-window-dot" />
+              <span className="cf-window-dot" />
+            </span>
+            <label htmlFor="codeInput" className="cf-panel-title">
+              Source code
+            </label>
+          </div>
           <div className="cf-editor-toolbar-controls">
             <label htmlFor="languageSelect" className="cf-editor-meta">
               Language
@@ -195,8 +202,11 @@ export default function CodeReviewWorkspace({
 
           {!isLoading && !error && !review && (
             <div className="cf-empty">
+              <span className="cf-empty-icon" aria-hidden="true">
+                <SparkIcon size={18} />
+              </span>
               <p className="cf-empty-title">No review yet</p>
-              <p>Paste a code snippet on the left and click Run Code Review to generate structured feedback.</p>
+              <p>Paste a code snippet on the left and press Ctrl+Enter or click Run Code Review for structured feedback.</p>
             </div>
           )}
 

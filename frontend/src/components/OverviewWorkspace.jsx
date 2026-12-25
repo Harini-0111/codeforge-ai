@@ -4,6 +4,7 @@ import {
   AssistantIcon,
   CodeIcon,
   FolderIcon,
+  SparkIcon,
 } from './Icons';
 import {
   buildSnippet,
@@ -27,58 +28,52 @@ export default function OverviewWorkspace({
 
   return (
     <div className="cf-stack">
-      <SpotlightCard className="cf-panel cf-overview-accent">
-        <section aria-labelledby="cf-overview-actions-title">
-          <div className="cf-panel-header">
-            <h2 id="cf-overview-actions-title" className="cf-panel-title">Workspace actions</h2>
-          </div>
-          <div className="cf-panel-body">
-            <div className="cf-action-grid">
-              <button
-                type="button"
-                className="cf-action-tile is-primary"
-                onClick={() => onNavigate('review')}
-              >
-                <span className="cf-action-tile-icon" aria-hidden="true">
-                  <CodeIcon size={15} />
-                </span>
-                <span className="cf-action-tile-title">New Code Review</span>
-                <span className="cf-action-tile-desc">Paste a snippet for structured AI review feedback.</span>
-              </button>
-              <button
-                type="button"
-                className="cf-action-tile"
-                onClick={() => onNavigate('projects')}
-              >
-                <span className="cf-action-tile-icon" aria-hidden="true">
-                  <FolderIcon size={15} />
-                </span>
-                <span className="cf-action-tile-title">Analyze Project</span>
-                <span className="cf-action-tile-desc">Scan a local folder, ZIP archive, or public GitHub repo.</span>
-              </button>
-              <button
-                type="button"
-                className="cf-action-tile"
-                onClick={() => onNavigate('assistant')}
-              >
-                <span className="cf-action-tile-icon" aria-hidden="true">
-                  <AssistantIcon size={15} />
-                </span>
-                <span className="cf-action-tile-title">Repository Assistant</span>
-                <span className="cf-action-tile-desc">Index source files and ask evidence-grounded questions.</span>
-              </button>
-            </div>
-          </div>
-        </section>
-      </SpotlightCard>
+      <section className="cf-hero" aria-labelledby="cf-hero-heading">
+        <span className="cf-hero-eyebrow">
+          <SparkIcon size={12} />
+          <span>Codebase intelligence · Local studio</span>
+        </span>
+        <h2 id="cf-hero-heading" className="cf-hero-title">
+          Understand and review any repository with verified source evidence.
+        </h2>
+        <p className="cf-hero-subtitle">
+          Scan local directories, ZIP archives, or public GitHub repos, inspect real structural maps, and ask grounded questions backed directly by indexed code chunks.
+        </p>
+        <div className="cf-hero-actions">
+          <button
+            type="button"
+            className="cf-btn cf-btn-primary"
+            onClick={() => onNavigate('review')}
+          >
+            <CodeIcon size={15} />
+            <span>New Code Review</span>
+          </button>
+          <button
+            type="button"
+            className="cf-btn cf-btn-secondary"
+            onClick={() => onNavigate('projects')}
+          >
+            <FolderIcon size={15} />
+            <span>Analyze Project</span>
+          </button>
+          <button
+            type="button"
+            className="cf-btn cf-btn-ghost"
+            onClick={() => onNavigate('assistant')}
+          >
+            <span>Open Assistant</span>
+            <ArrowRightIcon size={14} />
+          </button>
+        </div>
+      </section>
 
-      <section className="cf-stats-row" aria-label="Loaded workspace counts">
-        <div className="cf-panel cf-stat-card">
+      <section className="cf-metrics-strip" aria-label="Loaded workspace counts">
+        <div className="cf-metric-cell">
           <span className="cf-stat-label">Loaded code reviews</span>
           <span className="cf-stat-value">{isHistoryLoading ? '—' : history.length}</span>
-          <span className="cf-stat-meta">Most recent records from backend history</span>
+          <span className="cf-stat-meta">Saved in local SQLite history</span>
         </div>
-        <div className="cf-panel cf-stat-card">
+        <div className="cf-metric-cell">
           <span className="cf-stat-label">Loaded project analyses</span>
           <span className="cf-stat-value">{isProjectHistoryLoading ? '—' : projectHistory.length}</span>
           <span className="cf-stat-meta">Local, ZIP, and GitHub sources</span>
@@ -86,7 +81,7 @@ export default function OverviewWorkspace({
         {activeAnalysis ? (
           <button
             type="button"
-            className="cf-panel cf-stat-card cf-stat-card-interactive"
+            className="cf-metric-cell cf-metric-cell-btn"
             onClick={() => onNavigate('assistant')}
           >
             <span className="cf-stat-label">Selected repository</span>
@@ -96,12 +91,71 @@ export default function OverviewWorkspace({
             </span>
           </button>
         ) : (
-          <div className="cf-panel cf-stat-card">
+          <div className="cf-metric-cell">
             <span className="cf-stat-label">Selected repository</span>
             <span className="cf-stat-value cf-stat-value-sm">None selected</span>
             <span className="cf-stat-meta">Open Projects to analyze or select one</span>
           </div>
         )}
+      </section>
+
+      <section className="cf-action-grid" aria-label="Workspace actions">
+        <SpotlightCard className="cf-panel">
+          <button
+            type="button"
+            className="cf-action-tile is-primary"
+            onClick={() => onNavigate('review')}
+          >
+            <div className="cf-action-tile-top">
+              <span className="cf-action-tile-icon" aria-hidden="true">
+                <CodeIcon size={16} />
+              </span>
+              <ArrowRightIcon size={14} className="cf-action-tile-arrow" />
+            </div>
+            <span className="cf-action-tile-title">Code Review Studio</span>
+            <span className="cf-action-tile-desc">
+              Split-pane snippet editor with language selection, shortcut execution, and syntax-highlighted feedback.
+            </span>
+          </button>
+        </SpotlightCard>
+
+        <SpotlightCard className="cf-panel">
+          <button
+            type="button"
+            className="cf-action-tile"
+            onClick={() => onNavigate('projects')}
+          >
+            <div className="cf-action-tile-top">
+              <span className="cf-action-tile-icon" aria-hidden="true">
+                <FolderIcon size={16} />
+              </span>
+              <ArrowRightIcon size={14} className="cf-action-tile-arrow" />
+            </div>
+            <span className="cf-action-tile-title">Repository Intelligence</span>
+            <span className="cf-action-tile-desc">
+              Scan local folders, ZIP uploads, or public GitHub URLs into structured project maps and reviews.
+            </span>
+          </button>
+        </SpotlightCard>
+
+        <SpotlightCard className="cf-panel">
+          <button
+            type="button"
+            className="cf-action-tile"
+            onClick={() => onNavigate('assistant')}
+          >
+            <div className="cf-action-tile-top">
+              <span className="cf-action-tile-icon" aria-hidden="true">
+                <AssistantIcon size={16} />
+              </span>
+              <ArrowRightIcon size={14} className="cf-action-tile-arrow" />
+            </div>
+            <span className="cf-action-tile-title">Grounded Assistant</span>
+            <span className="cf-action-tile-desc">
+              Index source chunks locally and inspect exact line-numbered evidence behind every answer.
+            </span>
+          </button>
+        </SpotlightCard>
       </section>
 
       <div className="cf-overview-grid">
@@ -126,6 +180,9 @@ export default function OverviewWorkspace({
             )}
             {!isHistoryLoading && recentReviews.length === 0 && (
               <div className="cf-empty">
+                <span className="cf-empty-icon" aria-hidden="true">
+                  <CodeIcon size={18} />
+                </span>
                 <p className="cf-empty-title">No code reviews yet</p>
                 <p>Run your first snippet review to see it saved here.</p>
               </div>
@@ -174,6 +231,9 @@ export default function OverviewWorkspace({
             )}
             {!isProjectHistoryLoading && recentProjects.length === 0 && (
               <div className="cf-empty">
+                <span className="cf-empty-icon" aria-hidden="true">
+                  <FolderIcon size={18} />
+                </span>
                 <p className="cf-empty-title">No project analyses yet</p>
                 <p>Analyze a local folder, ZIP archive, or public GitHub repository.</p>
               </div>

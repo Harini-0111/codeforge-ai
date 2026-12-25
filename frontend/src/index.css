@@ -24,10 +24,13 @@ body {
   font-size: var(--text-base);
   line-height: 1.5;
   color: var(--text-primary);
-  background: var(--bg-canvas);
+  background-color: var(--bg-canvas);
+  background-image: var(--hero-glow);
+  background-repeat: no-repeat;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   overflow-x: hidden;
+  transition: background-color var(--motion-normal) ease, color var(--motion-normal) ease;
 }
 
 h1,
@@ -53,7 +56,7 @@ pre {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
 }
 

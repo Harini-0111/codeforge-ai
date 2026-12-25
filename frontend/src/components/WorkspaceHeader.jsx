@@ -39,13 +39,15 @@ export default function WorkspaceHeader({
         {onOpenCommandPalette && (
           <button
             type="button"
-            className="cf-btn cf-btn-secondary cf-btn-sm cf-btn-jump-mobile"
+            className="cf-header-search-btn cf-btn-jump-mobile"
             onClick={onOpenCommandPalette}
             aria-label="Open command palette"
             title="Jump to workspace or record (Ctrl+K)"
           >
-            <SearchIcon size={13} />
-            <span className="cf-header-jump-label">Jump</span>
+            <span className="cf-header-search-left">
+              <SearchIcon size={13} />
+              <span className="cf-header-jump-label">Search or jump...</span>
+            </span>
             <kbd className="cf-kbd cf-header-jump-kbd">Ctrl K</kbd>
           </button>
         )}
@@ -56,10 +58,11 @@ export default function WorkspaceHeader({
             onClick={onOpenProjects}
             title={`Selected repository: ${activeAnalysis.project_name}`}
           >
-            <span className="cf-badge cf-badge-accent">
+            <span className="cf-status-dot" aria-hidden="true" />
+            <span className="cf-repo-pill-name">{activeAnalysis.project_name}</span>
+            <span className="cf-badge">
               {formatSourceTypeBadge(activeAnalysis.source_type)}
             </span>
-            <span className="cf-repo-pill-name">{activeAnalysis.project_name}</span>
           </button>
         ) : (
           <span className="cf-badge cf-header-empty-badge">No repository selected</span>

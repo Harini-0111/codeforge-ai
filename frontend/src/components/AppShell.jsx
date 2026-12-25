@@ -13,6 +13,8 @@ export default function AppShell({
   subtitle,
   activeAnalysis,
   onOpenCommandPalette,
+  theme = 'dark',
+  onToggleTheme,
   children,
 }) {
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -45,6 +47,10 @@ export default function AppShell({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMobileOpen]);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [activeView]);
+
   useGSAP(
     () => {
       if (!contentRef.current) {
@@ -73,6 +79,8 @@ export default function AppShell({
         isMobileOpen={isMobileOpen}
         onCloseMobile={() => setIsMobileOpen(false)}
         closeBtnRef={mobileCloseBtnRef}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
       />
       <div className="cf-main">
         <WorkspaceHeader

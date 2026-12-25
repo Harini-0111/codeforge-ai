@@ -5,8 +5,10 @@ import {
   CodeIcon,
   FolderIcon,
   HistoryIcon,
+  MoonIcon,
   OverviewIcon,
   SidebarToggleIcon,
+  SunIcon,
 } from './Icons';
 
 const NAV_ITEMS = [
@@ -25,6 +27,8 @@ export default function Sidebar({
   isMobileOpen,
   onCloseMobile,
   closeBtnRef,
+  theme = 'dark',
+  onToggleTheme,
 }) {
   const handleSelect = (viewId) => {
     onSelectView(viewId);
@@ -51,7 +55,10 @@ export default function Sidebar({
             {!isCollapsed && (
               <div className="cf-brand-text">
                 <span className="cf-brand-name">CodeForge AI</span>
-                <span className="cf-brand-meta">Local workspace</span>
+                <span className="cf-brand-meta">
+                  <span className="cf-status-dot" aria-hidden="true" />
+                  <span>Local studio</span>
+                </span>
               </div>
             )}
           </div>
@@ -77,6 +84,7 @@ export default function Sidebar({
         </div>
 
         <nav className="cf-sidebar-nav">
+          {!isCollapsed && <span className="cf-nav-group-label">Workspace</span>}
           {NAV_ITEMS.map(({ id, label, Icon }) => {
             const isActive = activeView === id;
             return (
@@ -95,12 +103,29 @@ export default function Sidebar({
           })}
         </nav>
 
-        {!isCollapsed && (
-          <div className="cf-sidebar-footer">
-            <span>CodeForge AI</span>
-            <span>Evidence-grounded tooling</span>
-          </div>
-        )}
+        <div className="cf-sidebar-footer">
+          {onToggleTheme && (
+            <button
+              type="button"
+              className="cf-sidebar-theme-btn"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            >
+              <span className="cf-sidebar-theme-btn-inner">
+                {theme === 'dark' ? <SunIcon size={14} /> : <MoonIcon size={14} />}
+                {!isCollapsed && <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>}
+              </span>
+              {!isCollapsed && <span className="cf-kbd">{theme === 'dark' ? 'DARK' : 'LIGHT'}</span>}
+            </button>
+          )}
+          {!isCollapsed && (
+            <div className="cf-sidebar-footer-meta">
+              <span>CodeForge AI</span>
+              <span>v1 local</span>
+            </div>
+          )}
+        </div>
       </aside>
     </>
   );
