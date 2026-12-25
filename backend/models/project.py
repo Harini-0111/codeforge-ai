@@ -47,6 +47,12 @@ class GitHubProjectRequest(BaseModel):
 
 
 class ProjectScanResponse(BaseModel):
+    id: int | None = None
+    source_type: str | None = None
+    source_locator: str | None = None
+    source_ref: str | None = None
+    source_commit: str | None = None
+    repository_metadata: dict | None = None
     project_map: ProjectMap
     review: str
 

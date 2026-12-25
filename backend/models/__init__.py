@@ -11,6 +11,21 @@ from .project import (
 	ProjectScanResponse,
 )
 from .project_analysis import ProjectAnalysis
+from .repository_qa import (
+	RepositoryQARequest,
+	RepositoryQAResponse,
+	RepositoryQASource,
+)
+from .repository_retrieval import (
+	RepositoryRetrievalRequest,
+	RepositoryRetrievalResponse,
+	RetrievedChunk,
+)
+from .repository_index import (
+	RepositoryChunk,
+	RepositoryIndex,
+	RepositoryIndexResponse,
+)
 from .review import CodeReviewRequest, Review, ReviewResponse
 
 __all__ = [
@@ -28,4 +43,13 @@ __all__ = [
 	"ProjectMap",
 	"ProjectScanRequest",
 	"ProjectScanResponse",
+	"RepositoryChunk",
+	"RepositoryIndex",
+	"RepositoryIndexResponse",
+	"RepositoryRetrievalRequest",
+	"RepositoryRetrievalResponse",
+	"RetrievedChunk",
+	"RepositoryQARequest",
+	"RepositoryQAResponse",
+	"RepositoryQASource",
 ]

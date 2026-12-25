@@ -27,9 +27,12 @@ def get_db() -> Generator:
 def init_db() -> None:
     """Create database tables if they do not already exist."""
     # Ensure models are imported so SQLAlchemy knows about them.
-    from models import project_analysis, review  # noqa: F401
+    from models import project_analysis, repository_index, review  # noqa: F401
     Base.metadata.create_all(bind=engine)
     ensure_project_analysis_source_columns()
+    from services.repository_retrieval_service import backfill_fts_index, ensure_fts_table
+    ensure_fts_table(engine)
+    backfill_fts_index(engine)
 
 
 def ensure_project_analysis_source_columns() -> None:

@@ -113,3 +113,29 @@ def review_project_map(project_map: dict) -> str:
         return json.dumps(fallback, ensure_ascii=True, indent=2)
 
     return json.dumps(parsed, ensure_ascii=True, indent=2)
+
+
+def generate_grounded_qa(
+    system_prompt: str,
+    user_prompt: str,
+    timeout_seconds: float = 30.0,
+    max_tokens: int = 900,
+) -> str:
+    """Call the configured OpenRouter model for evidence-grounded repository Q&A."""
+    if not os.getenv("OPENROUTER_API_KEY"):
+        raise ValueError("OPENROUTER_API_KEY is not set")
+
+    response = client.chat.completions.create(
+        model=MODEL_NAME,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        temperature=0.0,
+        max_tokens=max_tokens,
+        timeout=timeout_seconds,
+    )
+
+    if not response.choices:
+        return ""
+    return response.choices[0].message.content or ""

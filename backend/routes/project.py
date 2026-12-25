@@ -10,7 +10,35 @@ from models.project import (
     ProjectScanResponse,
 )
 from services.project_analysis_service import get_project_analysis, get_project_analyses
+from models.repository_index import RepositoryIndexResponse
+from models.repository_qa import (
+    RepositoryQARequest,
+    RepositoryQAResponse,
+)
+from models.repository_retrieval import (
+    RepositoryRetrievalRequest,
+    RepositoryRetrievalResponse,
+)
+from services.repository_qa_service import (
+    LLMMalformedResponseError,
+    LLMProviderError,
+    LLMTimeoutError,
+    LLMUnavailableError,
+    answer_repository_question,
+)
+from services.repository_retrieval_service import (
+    RepositoryIndexNotFoundError,
+    RepositoryIndexNotReadyError,
+    RetrievalAnalysisNotFoundError,
+    RetrievalConfig,
+    retrieve_repository_context,
+)
 from services.project_pipeline_service import analyze_project
+from services.repository_index_service import (
+    AnalysisNotFoundError,
+    get_repository_index,
+    index_repository_analysis,
+)
 from services.source_adapter_service import (
     prepare_github_source,
     prepare_local_source,
@@ -77,3 +105,104 @@ def analyze_github_repository(
         return analyze_project(db, source)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/projects/{analysis_id}/index",
+    response_model=RepositoryIndexResponse,
+)
+def build_project_index(
+    analysis_id: int,
+    force: bool = False,
+    db: Session = Depends(get_db),
+) -> RepositoryIndexResponse:
+    """Create or explicitly refresh a repository index for a saved analysis."""
+    try:
+        return index_repository_analysis(db, analysis_id, force=force)
+    except AnalysisNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/projects/{analysis_id}/index",
+    response_model=RepositoryIndexResponse,
+)
+def fetch_project_index(
+    analysis_id: int,
+    db: Session = Depends(get_db),
+) -> RepositoryIndexResponse:
+    """Return repository index status and statistics for a saved analysis."""
+    if not get_project_analysis(db, analysis_id):
+        raise HTTPException(status_code=404, detail="Project analysis not found")
+    index = get_repository_index(db, analysis_id)
+    if not index:
+        raise HTTPException(status_code=404, detail="Repository index not found")
+    return index
+
+
+@router.post(
+    "/api/projects/{analysis_id}/retrieve",
+    response_model=RepositoryRetrievalResponse,
+)
+def retrieve_project_context(
+    analysis_id: int,
+    request: RepositoryRetrievalRequest,
+    db: Session = Depends(get_db),
+) -> RepositoryRetrievalResponse:
+    """Retrieve ranked lexical repository context chunks for an analysis."""
+    config = RetrievalConfig(
+        max_results=request.limit,
+        max_context_chars=request.max_context_chars,
+        max_chunks_per_file=request.max_chunks_per_file,
+    )
+    try:
+        return retrieve_repository_context(
+            db=db,
+            analysis_id=analysis_id,
+            query=request.query,
+            config=config,
+        )
+    except (RetrievalAnalysisNotFoundError, RepositoryIndexNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RepositoryIndexNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/projects/{analysis_id}/ask",
+    response_model=RepositoryQAResponse,
+)
+def ask_project_question(
+    analysis_id: int,
+    request: RepositoryQARequest,
+    db: Session = Depends(get_db),
+) -> RepositoryQAResponse:
+    """Answer a repository-specific question strictly from retrieved evidence."""
+    config = RetrievalConfig(
+        max_results=request.limit,
+        max_context_chars=request.max_context_chars,
+        max_chunks_per_file=request.max_chunks_per_file,
+    )
+    try:
+        return answer_repository_question(
+            db=db,
+            analysis_id=analysis_id,
+            question=request.question,
+            retrieval_config=config,
+        )
+    except (RetrievalAnalysisNotFoundError, RepositoryIndexNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RepositoryIndexNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LLMUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except LLMTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except (LLMProviderError, LLMMalformedResponseError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc

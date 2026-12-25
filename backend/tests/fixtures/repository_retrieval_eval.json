@@ -1,0 +1,197 @@
+{
+  "version": "1.0",
+  "description": "Frozen lexical retrieval evaluation fixture grounded in actual CodeForge AI source files. Separates CodeForge self-retrieval queries from negative/unsupported queries.",
+  "metric_definition": {
+    "file_hit_any": "A Hit@K occurs when at least one file in expected_files appears among the top K unique file_paths returned (in ranked order).",
+    "chunk_hit_any": "A chunk hit occurs when any returned chunk matches expected_file and overlaps expected_line_range."
+  },
+  "codeforge_self_queries": [
+    {
+      "id": "ident-01",
+      "category": "exact_identifier",
+      "query": "resolve_scan_path",
+      "expected_files": ["backend/services/project_scan_service.py"],
+      "expected_chunk": {"file_path": "backend/services/project_scan_service.py", "start_line": 317, "end_line": 368}
+    },
+    {
+      "id": "ident-02",
+      "category": "exact_identifier",
+      "query": "ensure_project_analysis_source_columns",
+      "expected_files": ["backend/database.py"],
+      "expected_chunk": {"file_path": "backend/database.py", "start_line": 1, "end_line": 65}
+    },
+    {
+      "id": "def-01",
+      "category": "definition_lookup",
+      "query": "Where is prepare_github_source defined?",
+      "expected_files": ["backend/services/source_adapter_service.py"]
+    },
+    {
+      "id": "def-02",
+      "category": "definition_lookup",
+      "query": "Where is chunk_file_content defined?",
+      "expected_files": ["backend/services/repository_index_service.py"]
+    },
+    {
+      "id": "file-01",
+      "category": "filename_lookup",
+      "query": "source_adapter_service.py",
+      "expected_files": ["backend/services/source_adapter_service.py"]
+    },
+    {
+      "id": "file-02",
+      "category": "filename_lookup",
+      "query": "archive_service.py",
+      "expected_files": ["backend/services/archive_service.py"]
+    },
+    {
+      "id": "api-01",
+      "category": "api_endpoint",
+      "query": "Where are project API endpoints defined?",
+      "expected_files": ["backend/routes/project.py"]
+    },
+    {
+      "id": "api-02",
+      "category": "api_endpoint",
+      "query": "Which route handles /api/review?",
+      "expected_files": ["backend/routes/review.py"]
+    },
+    {
+      "id": "beh-01",
+      "category": "behavioral_implementation",
+      "query": "How are ZIP uploads extracted safely?",
+      "expected_files": ["backend/services/archive_service.py", "backend/services/zip_service.py"]
+    },
+    {
+      "id": "beh-02",
+      "category": "behavioral_implementation",
+      "query": "How are OpenRouter requests handled?",
+      "expected_files": ["backend/services/llm_service.py"]
+    },
+    {
+      "id": "beh-03",
+      "category": "behavioral_implementation",
+      "query": "How does repository indexing work?",
+      "expected_files": ["backend/services/repository_index_service.py"]
+    },
+    {
+      "id": "db-01",
+      "category": "persistence_database",
+      "query": "How are reviews persisted?",
+      "expected_files": ["backend/services/review_service.py", "backend/models/review.py"]
+    },
+    {
+      "id": "db-02",
+      "category": "persistence_database",
+      "query": "How are project analyses saved?",
+      "expected_files": ["backend/services/project_analysis_service.py"]
+    },
+    {
+      "id": "db-03",
+      "category": "persistence_database",
+      "query": "How are repository chunks stored?",
+      "expected_files": ["backend/models/repository_index.py", "backend/services/repository_index_service.py"]
+    },
+    {
+      "id": "fe-01",
+      "category": "frontend_integration",
+      "query": "How does CodeReviewer call the GitHub analysis endpoint?",
+      "expected_files": ["frontend/src/components/CodeReviewer.jsx"]
+    },
+    {
+      "id": "fe-02",
+      "category": "frontend_integration",
+      "query": "How does the frontend load project analysis history?",
+      "expected_files": ["frontend/src/components/CodeReviewer.jsx"]
+    },
+    {
+      "id": "arch-01",
+      "category": "architecture",
+      "query": "How does GitHub repository analysis work?",
+      "expected_files": ["backend/services/source_adapter_service.py", "backend/services/project_pipeline_service.py"]
+    },
+    {
+      "id": "arch-02",
+      "category": "architecture",
+      "query": "How does analyze_project orchestrate scanning and persistence?",
+      "expected_files": ["backend/services/project_pipeline_service.py"]
+    },
+    {
+      "id": "err-01",
+      "category": "error_handling",
+      "query": "How are GitHub rate limits handled?",
+      "expected_files": ["backend/services/source_adapter_service.py"]
+    },
+    {
+      "id": "err-02",
+      "category": "error_handling",
+      "query": "How are invalid ZIP paths rejected?",
+      "expected_files": ["backend/services/archive_service.py"]
+    },
+    {
+      "id": "doc-01",
+      "category": "documentation_setup",
+      "query": "README setup installation",
+      "expected_files": ["README.md"]
+    },
+    {
+      "id": "doc-02",
+      "category": "documentation_setup",
+      "query": "How do you install backend requirements?",
+      "expected_files": ["README.md", "backend/requirements.txt"]
+    },
+    {
+      "id": "mix-01",
+      "category": "mixed_case_term",
+      "query": "RepositoryIndex",
+      "expected_files": ["backend/models/repository_index.py"]
+    },
+    {
+      "id": "mix-02",
+      "category": "mixed_case_term",
+      "query": "ProjectScanResponse",
+      "expected_files": ["backend/models/project.py"]
+    },
+    {
+      "id": "syn-01",
+      "category": "conceptual_synonym",
+      "query": "Where does LLM prompting happen?",
+      "expected_files": ["backend/services/llm_service.py"]
+    },
+    {
+      "id": "syn-02",
+      "category": "conceptual_synonym",
+      "query": "How is SQLite schema upgraded?",
+      "expected_files": ["backend/database.py"]
+    },
+    {
+      "id": "amb-01",
+      "category": "ambiguous",
+      "query": "project",
+      "expected_files": ["backend/routes/project.py", "backend/models/project.py", "backend/services/project_scan_service.py", "backend/services/project_analysis_service.py", "backend/services/project_pipeline_service.py"]
+    },
+    {
+      "id": "amb-02",
+      "category": "ambiguous",
+      "query": "review",
+      "expected_files": ["backend/routes/review.py", "backend/services/review_service.py", "backend/models/review.py", "backend/services/llm_service.py"]
+    }
+  ],
+  "unsupported_queries": [
+    {
+      "id": "neg-01",
+      "category": "unsupported",
+      "query": "Which payment gateway does this project use?"
+    },
+    {
+      "id": "neg-02",
+      "category": "unsupported",
+      "query": "How is Redis caching configured?"
+    },
+    {
+      "id": "neg-03",
+      "category": "unsupported",
+      "query": "How does Kubernetes deployment work?"
+    }
+  ]
+}

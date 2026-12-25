@@ -13,11 +13,20 @@ def analyze_project(
 ) -> ProjectScanResponse:
     project_map = scan_project(str(source.project_root))
     review = generate_project_review(project_map)
-    save_project_analysis(
+    record = save_project_analysis(
         db=db,
         project_path=str(source.project_root),
         project_map=project_map,
         review=review,
         source_metadata=source.metadata,
     )
-    return ProjectScanResponse(project_map=project_map, review=review)
+    return ProjectScanResponse(
+        id=record.id,
+        source_type=record.source_type,
+        source_locator=record.source_locator,
+        source_ref=record.source_ref,
+        source_commit=record.source_commit,
+        repository_metadata=source.metadata.repository_metadata,
+        project_map=project_map,
+        review=review,
+    )
