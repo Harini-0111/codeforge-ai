@@ -1,0 +1,36 @@
+.cf-spotlight-card {
+  position: relative;
+  overflow: hidden;
+  --spotlight-x: 50%;
+  --spotlight-y: 50%;
+  --spotlight-color: rgba(37, 99, 235, 0.08);
+}
+
+.cf-spotlight-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--motion-normal) var(--motion-ease);
+  background: radial-gradient(
+    360px circle at var(--spotlight-x) var(--spotlight-y),
+    var(--spotlight-color),
+    transparent 55%
+  );
+}
+
+.cf-spotlight-card:hover::before {
+  opacity: 1;
+}
+
+.cf-spotlight-content {
+  position: relative;
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-spotlight-card::before {
+    display: none;
+  }
+}
