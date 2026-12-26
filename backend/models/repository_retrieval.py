@@ -30,3 +30,4 @@ class RepositoryRetrievalResponse(BaseModel):
     total_results: int
     context_chars: int
     truncated: bool
+    fallback_reason: str | None = None

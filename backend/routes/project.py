@@ -37,13 +37,16 @@ from services.repository_retrieval_service import (
     retrieve_repository_context,
 )
 from services.project_pipeline_service import analyze_project
+from services.embedding_service import EmbeddingProviderError
 from services.repository_index_service import (
     AnalysisNotFoundError,
     ChunkIndexNotReadyError,
     ChunkNotFoundError,
+    EmbeddingUnavailableError,
     get_repository_chunk,
     get_repository_index,
     index_repository_analysis,
+    index_repository_embeddings,
 )
 from services.source_adapter_service import (
     prepare_github_source,
@@ -166,6 +169,28 @@ def fetch_project_chunk(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/projects/{analysis_id}/index/embeddings",
+    response_model=RepositoryIndexResponse,
+)
+def build_project_embeddings(
+    analysis_id: int = Path(..., ge=1),
+    force: bool = False,
+    db: Session = Depends(get_db),
+) -> RepositoryIndexResponse:
+    """Generate optional semantic embeddings for an already-indexed repository."""
+    try:
+        return index_repository_embeddings(db, analysis_id, force=force)
+    except (AnalysisNotFoundError, ChunkNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ChunkIndexNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except EmbeddingUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except EmbeddingProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.post(

@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -54,6 +55,11 @@ class RepositoryIndex(Base):
         back_populates="index",
         cascade="all, delete-orphan",
     )
+    embeddings = relationship(
+        "RepositoryChunkEmbedding",
+        back_populates="index",
+        cascade="all, delete-orphan",
+    )
 
 
 class RepositoryChunk(Base):
@@ -83,6 +89,51 @@ class RepositoryChunk(Base):
     content_hash = Column(String(64), nullable=False, index=True)
 
     index = relationship("RepositoryIndex", back_populates="chunks")
+    embeddings = relationship(
+        "RepositoryChunkEmbedding",
+        back_populates="chunk",
+        cascade="all, delete-orphan",
+    )
+
+
+class RepositoryChunkEmbedding(Base):
+    """Optional packed float32 embedding vector for a repository chunk.
+
+    Stored directly in SQLite as a compact little-endian BLOB so hybrid
+    retrieval needs no external vector database server.
+    """
+
+    __tablename__ = "repository_chunk_embeddings"
+    __table_args__ = (
+        UniqueConstraint(
+            "chunk_id",
+            "provider",
+            "model",
+            name="uq_chunk_embedding_identity",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    index_id = Column(
+        Integer,
+        ForeignKey("repository_indexes.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    chunk_id = Column(
+        Integer,
+        ForeignKey("repository_chunks.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    provider = Column(String(64), nullable=False, index=True)
+    model = Column(String(128), nullable=False, index=True)
+    dimensions = Column(Integer, nullable=False)
+    embedding_blob = Column(LargeBinary, nullable=False)
+    created_at = Column(DateTime, default=_utc_now, nullable=False)
+
+    index = relationship("RepositoryIndex", back_populates="embeddings")
+    chunk = relationship("RepositoryChunk", back_populates="embeddings")
 
 
 class RepositoryIndexResponse(BaseModel):
@@ -98,6 +149,10 @@ class RepositoryIndexResponse(BaseModel):
     chunking_version: str
     truncated: bool
     error_message: str | None = None
+    semantic_status: str = "disabled"
+    embedded_chunks_count: int = 0
+    embedding_provider: str | None = None
+    embedding_model: str | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -25,3 +25,5 @@ class RepositoryQAResponse(BaseModel):
     insufficient_evidence: bool
     index_truncated: bool
     retrieval_truncated: bool
+    retrieval_method: str = "fts5_bm25"
+    retrieval_fallback_reason: str | None = None

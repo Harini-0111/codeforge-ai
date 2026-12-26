@@ -9,13 +9,29 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 
 from models.project_analysis import ProjectAnalysis
-from models.repository_index import RepositoryChunk, RepositoryIndex
+from models.repository_index import (
+    RepositoryChunk,
+    RepositoryChunkEmbedding,
+    RepositoryIndex,
+)
 from models.repository_retrieval import (
     RepositoryRetrievalResponse,
     RetrievedChunk,
 )
+from services.embedding_service import (
+    EmbeddingProvider,
+    EmbeddingProviderError,
+    cosine_similarity,
+    get_configured_embedding_provider,
+    unpack_vector,
+)
 
 RETRIEVAL_METHOD = "fts5_bm25"
+HYBRID_RETRIEVAL_METHOD = "hybrid_fts5_rrf"
+SEMANTIC_ONLY_METHOD = "semantic_cosine"
+RRF_K = 60
+DEFAULT_LEXICAL_RRF_WEIGHT = 1.0
+DEFAULT_SEMANTIC_RRF_WEIGHT = 0.45
 FTS_TABLE_NAME = "repository_chunks_fts"
 
 MAX_QUERY_LENGTH = 500
@@ -628,11 +644,91 @@ def _is_heavily_overlapping(
     return False
 
 
+def _retrieve_semantic_candidates(
+    db: Session,
+    index_id: int,
+    analysis_id: int,
+    query_vector: Sequence[float],
+    provider_name: str,
+    model_name: str,
+    limit: int,
+) -> list[tuple[float, dict]]:
+    """Score repository-scoped packed float32 embeddings with exact cosine similarity."""
+    rows = (
+        db.query(
+            RepositoryChunk.id.label("chunk_id"),
+            RepositoryChunk.file_path.label("file_path"),
+            RepositoryChunk.language.label("language"),
+            RepositoryChunk.chunk_index.label("chunk_index"),
+            RepositoryChunk.start_line.label("start_line"),
+            RepositoryChunk.end_line.label("end_line"),
+            RepositoryChunk.content.label("content"),
+            RepositoryChunk.content_hash.label("content_hash"),
+            RepositoryChunkEmbedding.dimensions.label("dimensions"),
+            RepositoryChunkEmbedding.embedding_blob.label("embedding_blob"),
+        )
+        .join(RepositoryIndex, RepositoryChunk.index_id == RepositoryIndex.id)
+        .join(
+            RepositoryChunkEmbedding,
+            RepositoryChunkEmbedding.chunk_id == RepositoryChunk.id,
+        )
+        .filter(
+            RepositoryIndex.id == index_id,
+            RepositoryIndex.analysis_id == analysis_id,
+            RepositoryChunkEmbedding.index_id == index_id,
+            RepositoryChunkEmbedding.provider == provider_name,
+            RepositoryChunkEmbedding.model == model_name,
+        )
+        .all()
+    )
+    if not rows:
+        return []
+
+    scored: list[tuple[float, dict]] = []
+    for row in rows:
+        try:
+            vec = unpack_vector(row.embedding_blob, dimensions=int(row.dimensions))
+        except ValueError:
+            continue
+        sim = cosine_similarity(query_vector, vec)
+        if sim <= 0.0:
+            continue
+        scored.append(
+            (
+                sim,
+                {
+                    "chunk_id": int(row.chunk_id),
+                    "file_path": row.file_path,
+                    "language": row.language,
+                    "chunk_index": int(row.chunk_index),
+                    "start_line": int(row.start_line),
+                    "end_line": int(row.end_line),
+                    "content": row.content,
+                    "content_hash": row.content_hash,
+                },
+            )
+        )
+
+    scored.sort(
+        key=lambda item: (
+            -item[0],
+            item[1]["file_path"],
+            item[1]["chunk_index"],
+            item[1]["chunk_id"],
+        )
+    )
+    return scored[:limit]
+
+
 def retrieve_repository_context(
     db: Session,
     analysis_id: int,
     query: str,
     config: RetrievalConfig = DEFAULT_RETRIEVAL_CONFIG,
+    embedding_provider: EmbeddingProvider | None = None,
+    use_semantic: bool = True,
+    lexical_only: bool = False,
+    semantic_only: bool = False,
 ) -> RepositoryRetrievalResponse:
     processed = preprocess_query(query)
 
@@ -666,87 +762,205 @@ def retrieve_repository_context(
             truncated=False,
         )
 
-    # Authoritative repository-scoped SQL FTS5 query:
-    # Enforce isolation through repository_chunks + repository_indexes rather than
-    # trusting the redundant unindexed analysis_id column in the FTS table alone.
-    # SQLite bm25() returns negative values where more negative = more relevant.
-    sql = text(
-        f"""
-        SELECT
-            c.id AS chunk_id,
-            c.file_path AS file_path,
-            c.language AS language,
-            c.chunk_index AS chunk_index,
-            c.start_line AS start_line,
-            c.end_line AS end_line,
-            c.content AS content,
-            c.content_hash AS content_hash,
-            bm25({FTS_TABLE_NAME}, 1.0, 1.2, 0.3, 0.0, 0.0) AS raw_bm25
-        FROM {FTS_TABLE_NAME}
-        JOIN repository_chunks c ON c.id = {FTS_TABLE_NAME}.rowid
-        JOIN repository_indexes ri ON ri.id = c.index_id
-        WHERE {FTS_TABLE_NAME} MATCH :match_expr
-          AND ri.id = :index_id
-          AND ri.analysis_id = :analysis_id
-        ORDER BY raw_bm25 ASC, c.file_path ASC, c.chunk_index ASC
-        LIMIT :candidate_limit
-        """
-    )
+    # 1. Lexical FTS5 candidate retrieval (skipped only for explicit semantic_only eval mode).
+    lexical_rows: list[dict] = []
+    if not semantic_only:
+        sql = text(
+            f"""
+            SELECT
+                c.id AS chunk_id,
+                c.file_path AS file_path,
+                c.language AS language,
+                c.chunk_index AS chunk_index,
+                c.start_line AS start_line,
+                c.end_line AS end_line,
+                c.content AS content,
+                c.content_hash AS content_hash,
+                bm25({FTS_TABLE_NAME}, 1.0, 1.2, 0.3, 0.0, 0.0) AS raw_bm25
+            FROM {FTS_TABLE_NAME}
+            JOIN repository_chunks c ON c.id = {FTS_TABLE_NAME}.rowid
+            JOIN repository_indexes ri ON ri.id = c.index_id
+            WHERE {FTS_TABLE_NAME} MATCH :match_expr
+              AND ri.id = :index_id
+              AND ri.analysis_id = :analysis_id
+            ORDER BY raw_bm25 ASC, c.file_path ASC, c.chunk_index ASC
+            LIMIT :candidate_limit
+            """
+        )
+        lexical_rows = [
+            dict(r)
+            for r in db.execute(
+                sql,
+                {
+                    "match_expr": processed.fts_expression,
+                    "index_id": index.id,
+                    "analysis_id": analysis_id,
+                    "candidate_limit": config.candidate_limit,
+                },
+            ).mappings().all()
+        ]
 
-    rows = db.execute(
-        sql,
-        {
-            "match_expr": processed.fts_expression,
-            "index_id": index.id,
-            "analysis_id": analysis_id,
-            "candidate_limit": config.candidate_limit,
-        },
-    ).mappings().all()
+    # 2. Optional semantic candidate retrieval with strict graceful fallback.
+    semantic_candidates: list[tuple[float, dict]] = []
+    fallback_reason: str | None = None
+    should_try_semantic = (use_semantic and not lexical_only) or semantic_only
 
-    if not rows:
+    if should_try_semantic:
+        resolved_provider = (
+            embedding_provider
+            if embedding_provider is not None
+            else get_configured_embedding_provider()
+        )
+        if resolved_provider is None:
+            fallback_reason = "embedding_provider_disabled"
+        else:
+            stored_count = (
+                db.query(RepositoryChunkEmbedding)
+                .filter(
+                    RepositoryChunkEmbedding.index_id == index.id,
+                    RepositoryChunkEmbedding.provider == resolved_provider.name,
+                    RepositoryChunkEmbedding.model == resolved_provider.model,
+                )
+                .count()
+            )
+            if stored_count == 0:
+                fallback_reason = "embeddings_missing"
+            else:
+                try:
+                    query_vecs = resolved_provider.embed_texts([processed.original])
+                    if query_vecs and query_vecs[0]:
+                        semantic_candidates = _retrieve_semantic_candidates(
+                            db=db,
+                            index_id=index.id,
+                            analysis_id=analysis_id,
+                            query_vector=query_vecs[0],
+                            provider_name=resolved_provider.name,
+                            model_name=resolved_provider.model,
+                            limit=config.candidate_limit,
+                        )
+                        if not semantic_candidates:
+                            fallback_reason = "semantic_empty"
+                    else:
+                        fallback_reason = "embedding_provider_error"
+                except EmbeddingProviderError:
+                    fallback_reason = "embedding_provider_error"
+
+    if not lexical_rows and not semantic_candidates:
         return RepositoryRetrievalResponse(
             analysis_id=analysis_id,
             query=processed.original,
-            retrieval_method=RETRIEVAL_METHOD,
+            retrieval_method=SEMANTIC_ONLY_METHOD if semantic_only else RETRIEVAL_METHOD,
             index_status=index.status,
             index_truncated=bool(index.truncated),
             results=[],
             total_results=0,
             context_chars=0,
             truncated=False,
+            fallback_reason=fallback_reason,
         )
 
-    positive_bm25_scores = [max(0.0, -float(row["raw_bm25"])) for row in rows]
-    max_bm25 = max(positive_bm25_scores) if positive_bm25_scores else 0.0
-
-    scored_candidates: list[tuple[float, dict, dict[str, float]]] = []
-    for row, pos_bm25 in zip(rows, positive_bm25_scores):
-        bm25_norm = (pos_bm25 / max_bm25) if max_bm25 > 0 else 0.0
-        score, signals = _score_candidate(
-            processed=processed,
-            file_path=row["file_path"],
-            language=row["language"],
-            content=row["content"],
-            bm25_norm=bm25_norm,
-            weights=config.weights,
+    # 3. Compute lexical scores for FTS5 candidates.
+    lexical_scored: list[tuple[float, dict, dict[str, float]]] = []
+    if lexical_rows:
+        positive_bm25_scores = [max(0.0, -float(row["raw_bm25"])) for row in lexical_rows]
+        max_bm25 = max(positive_bm25_scores) if positive_bm25_scores else 0.0
+        for row, pos_bm25 in zip(lexical_rows, positive_bm25_scores):
+            bm25_norm = (pos_bm25 / max_bm25) if max_bm25 > 0 else 0.0
+            score, signals = _score_candidate(
+                processed=processed,
+                file_path=row["file_path"],
+                language=row["language"],
+                content=row["content"],
+                bm25_norm=bm25_norm,
+                weights=config.weights,
+            )
+            lexical_scored.append((score, row, signals))
+        lexical_scored.sort(
+            key=lambda item: (
+                -item[0],
+                item[1]["file_path"],
+                item[1]["chunk_index"],
+                item[1]["chunk_id"],
+            )
         )
-        scored_candidates.append((score, dict(row), signals))
 
-    scored_candidates.sort(
-        key=lambda item: (
-            -item[0],
-            item[1]["file_path"],
-            item[1]["chunk_index"],
-            item[1]["chunk_id"],
+    # 4. Select final ranked list: Hybrid RRF when semantic candidates are available.
+    if semantic_only:
+        retrieval_method = SEMANTIC_ONLY_METHOD
+        scored_candidates: list[tuple[float, dict, dict[str, float]]] = [
+            (
+                round(sim, 4),
+                row,
+                {"semantic_cosine": round(sim, 4), "semantic_rank": float(rank)},
+            )
+            for rank, (sim, row) in enumerate(semantic_candidates, start=1)
+        ]
+    elif semantic_candidates:
+        retrieval_method = HYBRID_RETRIEVAL_METHOD
+        fallback_reason = None
+        lex_by_id = {
+            int(row["chunk_id"]): (rank, score, row, signals)
+            for rank, (score, row, signals) in enumerate(lexical_scored, start=1)
+        }
+        sem_by_id = {
+            int(row["chunk_id"]): (rank, sim, row)
+            for rank, (sim, row) in enumerate(semantic_candidates, start=1)
+        }
+        all_ids = set(lex_by_id.keys()) | set(sem_by_id.keys())
+        max_rrf = (
+            DEFAULT_LEXICAL_RRF_WEIGHT / (RRF_K + 1)
+            + DEFAULT_SEMANTIC_RRF_WEIGHT / (RRF_K + 1)
         )
-    )
+        fused: list[tuple[float, dict, dict[str, float]]] = []
+        for cid in all_ids:
+            lex_entry = lex_by_id.get(cid)
+            sem_entry = sem_by_id.get(cid)
+            row = lex_entry[2] if lex_entry else sem_entry[2]  # type: ignore[index]
+            rrf_raw = 0.0
+            signals: dict[str, float] = {}
+            lex_def_boost = 0.0
+            if lex_entry:
+                lex_rank, lex_score, _, lex_signals = lex_entry
+                rrf_raw += DEFAULT_LEXICAL_RRF_WEIGHT / (RRF_K + lex_rank)
+                signals.update(lex_signals)
+                signals["lexical_score"] = round(lex_score, 4)
+                signals["lexical_rank"] = float(lex_rank)
+                if processed.exact_identifiers and lex_signals.get("definition", 0.0) >= 1.0:
+                    lex_def_boost = 0.006
+            if sem_entry:
+                sem_rank, sem_sim, _ = sem_entry
+                rrf_raw += DEFAULT_SEMANTIC_RRF_WEIGHT / (RRF_K + sem_rank)
+                signals["semantic_cosine"] = round(sem_sim, 4)
+                signals["semantic_rank"] = float(sem_rank)
+            rrf_raw += lex_def_boost
+            rrf_norm = rrf_raw / max_rrf if max_rrf > 0 else 0.0
+            # Mild doc damping for code-oriented queries keeps short READMEs from crowding code.
+            doc_factor = 1.0
+            if not processed.asks_for_docs and row["language"] in {"markdown", "text"}:
+                doc_factor = config.weights.doc_multiplier
+                rrf_norm *= doc_factor
+            signals["rrf"] = round(rrf_raw, 5)
+            signals["doc_factor"] = round(doc_factor, 4)
+            fused.append((round(min(1.0, max(0.0, rrf_norm)), 4), row, signals))
+        fused.sort(
+            key=lambda item: (
+                -item[0],
+                item[1]["file_path"],
+                item[1]["chunk_index"],
+                item[1]["chunk_id"],
+            )
+        )
+        scored_candidates = fused
+    else:
+        retrieval_method = RETRIEVAL_METHOD
+        scored_candidates = lexical_scored
 
     selected: list[RetrievedChunk] = []
     seen_hashes: set[str] = set()
     file_counts: dict[str, int] = {}
     file_ranges: dict[str, list[tuple[int, int]]] = {}
     context_chars = 0
-    truncated = len(rows) >= config.candidate_limit
+    truncated = len(lexical_rows) >= config.candidate_limit or len(semantic_candidates) >= config.candidate_limit
 
     for score, row, signals in scored_candidates:
         if len(selected) >= config.max_results:
@@ -777,8 +991,6 @@ def retrieve_repository_context(
             truncated = True
             continue
         if not selected and chunk_len > config.max_context_chars:
-            # Always keep the best match truncated only by its own budget? No: do not fabricate partial lines;
-            # skip if it exceeds budget unless we want to stop honestly.
             truncated = True
             continue
 
@@ -803,11 +1015,12 @@ def retrieve_repository_context(
     return RepositoryRetrievalResponse(
         analysis_id=analysis_id,
         query=processed.original,
-        retrieval_method=RETRIEVAL_METHOD,
+        retrieval_method=retrieval_method,
         index_status=index.status,
         index_truncated=bool(index.truncated),
         results=selected,
         total_results=len(selected),
         context_chars=context_chars,
         truncated=truncated,
+        fallback_reason=fallback_reason,
     )

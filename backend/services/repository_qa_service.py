@@ -374,6 +374,8 @@ def answer_repository_question(
             insufficient_evidence=True,
             index_truncated=retrieval.index_truncated,
             retrieval_truncated=retrieval.truncated,
+            retrieval_method=retrieval.retrieval_method,
+            retrieval_fallback_reason=retrieval.fallback_reason,
         )
 
     user_prompt, source_map, prompt_truncated = build_grounded_prompt(
@@ -390,6 +392,8 @@ def answer_repository_question(
             insufficient_evidence=True,
             index_truncated=retrieval.index_truncated,
             retrieval_truncated=retrieval.truncated or prompt_truncated,
+            retrieval_method=retrieval.retrieval_method,
+            retrieval_fallback_reason=retrieval.fallback_reason,
         )
 
     raw_output = _invoke_llm(SYSTEM_PROMPT, user_prompt)
@@ -406,4 +410,6 @@ def answer_repository_question(
         insufficient_evidence=insufficient,
         index_truncated=retrieval.index_truncated,
         retrieval_truncated=retrieval.truncated or prompt_truncated,
+        retrieval_method=retrieval.retrieval_method,
+        retrieval_fallback_reason=retrieval.fallback_reason,
     )

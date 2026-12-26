@@ -13,8 +13,16 @@ from models.project_analysis import ProjectAnalysis
 from models.repository_index import (
     RepositoryChunk,
     RepositoryChunkDetailResponse,
+    RepositoryChunkEmbedding,
     RepositoryIndex,
     RepositoryIndexResponse,
+)
+from services.embedding_service import (
+    EmbeddingProvider,
+    EmbeddingProviderError,
+    format_chunk_for_embedding,
+    get_configured_embedding_provider,
+    pack_vector,
 )
 from services.archive_service import BASE_STORAGE_DIR
 from services.project_scan_service import resolve_scan_path
@@ -673,7 +681,62 @@ def build_repository_chunks(
     )
 
 
-def to_repository_index_response(record: RepositoryIndex) -> RepositoryIndexResponse:
+def _compute_semantic_metadata(
+    db: Session | None,
+    record: RepositoryIndex,
+    provider: EmbeddingProvider | None = None,
+) -> dict[str, object]:
+    if db is None or record.status != "ready" or record.total_chunks == 0:
+        return {
+            "semantic_status": "disabled",
+            "embedded_chunks_count": 0,
+            "embedding_provider": None,
+            "embedding_model": None,
+        }
+
+    resolved_provider = provider if provider is not None else get_configured_embedding_provider()
+    if resolved_provider is None:
+        any_count = (
+            db.query(RepositoryChunkEmbedding)
+            .filter(RepositoryChunkEmbedding.index_id == record.id)
+            .count()
+        )
+        return {
+            "semantic_status": "disabled",
+            "embedded_chunks_count": any_count,
+            "embedding_provider": None,
+            "embedding_model": None,
+        }
+
+    matching_count = (
+        db.query(RepositoryChunkEmbedding)
+        .filter(
+            RepositoryChunkEmbedding.index_id == record.id,
+            RepositoryChunkEmbedding.provider == resolved_provider.name,
+            RepositoryChunkEmbedding.model == resolved_provider.model,
+        )
+        .count()
+    )
+    if matching_count >= record.total_chunks:
+        status = "ready"
+    elif matching_count > 0:
+        status = "partial"
+    else:
+        status = "missing"
+    return {
+        "semantic_status": status,
+        "embedded_chunks_count": matching_count,
+        "embedding_provider": resolved_provider.name,
+        "embedding_model": resolved_provider.model,
+    }
+
+
+def to_repository_index_response(
+    record: RepositoryIndex,
+    db: Session | None = None,
+    provider: EmbeddingProvider | None = None,
+) -> RepositoryIndexResponse:
+    sem = _compute_semantic_metadata(db, record, provider=provider)
     return RepositoryIndexResponse(
         id=record.id,
         analysis_id=record.analysis_id,
@@ -687,6 +750,10 @@ def to_repository_index_response(record: RepositoryIndex) -> RepositoryIndexResp
         chunking_version=record.chunking_version,
         truncated=record.truncated,
         error_message=record.error_message,
+        semantic_status=str(sem["semantic_status"]),
+        embedded_chunks_count=int(sem["embedded_chunks_count"]),
+        embedding_provider=sem["embedding_provider"],  # type: ignore[arg-type]
+        embedding_model=sem["embedding_model"],  # type: ignore[arg-type]
         created_at=record.created_at,
         updated_at=record.updated_at,
     )
@@ -760,7 +827,7 @@ def index_repository_analysis(
         and existing.chunking_version == CHUNKING_VERSION
         and existing.source_commit == analysis.source_commit
     ):
-        return to_repository_index_response(existing)
+        return to_repository_index_response(existing, db=db)
 
     try:
         resolved_root = resolve_index_root(analysis.project_path, config)
@@ -794,6 +861,9 @@ def index_repository_analysis(
             db.flush()
         else:
             delete_fts_for_index(db, existing.id)
+            db.query(RepositoryChunkEmbedding).filter(
+                RepositoryChunkEmbedding.index_id == existing.id
+            ).delete(synchronize_session=False)
             db.query(RepositoryChunk).filter(
                 RepositoryChunk.index_id == existing.id
             ).delete(synchronize_session=False)
@@ -833,7 +903,112 @@ def index_repository_analysis(
         _record_failed_index(db, analysis, existing, "Repository indexing failed")
         raise
 
-    return to_repository_index_response(record)
+    return to_repository_index_response(record, db=db)
+
+
+class EmbeddingUnavailableError(RuntimeError):
+    """Raised when semantic embedding generation is disabled or unconfigured."""
+
+
+def index_repository_embeddings(
+    db: Session,
+    analysis_id: int,
+    provider: EmbeddingProvider | None = None,
+    force: bool = False,
+) -> RepositoryIndexResponse:
+    """Generate and persist optional float32 embeddings for a ready repository index.
+
+    Never modifies or rolls back the authoritative FTS5 lexical index if the
+    embedding provider fails.
+    """
+    analysis = (
+        db.query(ProjectAnalysis).filter(ProjectAnalysis.id == analysis_id).first()
+    )
+    if not analysis:
+        raise AnalysisNotFoundError("Project analysis not found")
+
+    record = (
+        db.query(RepositoryIndex)
+        .filter(RepositoryIndex.analysis_id == analysis_id)
+        .first()
+    )
+    if not record:
+        raise ChunkNotFoundError("Repository index not found")
+    if record.status != "ready":
+        raise ChunkIndexNotReadyError(
+            "Repository index must be ready before generating embeddings"
+        )
+
+    resolved_provider = provider if provider is not None else get_configured_embedding_provider()
+    if resolved_provider is None:
+        raise EmbeddingUnavailableError(
+            "Semantic embedding provider is not configured. Set CODEFORGE_EMBEDDING_PROVIDER=openrouter to opt in."
+        )
+
+    chunks = (
+        db.query(RepositoryChunk)
+        .filter(RepositoryChunk.index_id == record.id)
+        .order_by(RepositoryChunk.id.asc())
+        .all()
+    )
+    if not chunks:
+        return to_repository_index_response(record, db=db, provider=resolved_provider)
+
+    if force:
+        db.query(RepositoryChunkEmbedding).filter(
+            RepositoryChunkEmbedding.index_id == record.id,
+            RepositoryChunkEmbedding.provider == resolved_provider.name,
+            RepositoryChunkEmbedding.model == resolved_provider.model,
+        ).delete(synchronize_session=False)
+        db.commit()
+        existing_chunk_ids: set[int] = set()
+    else:
+        existing_chunk_ids = {
+            row[0]
+            for row in db.query(RepositoryChunkEmbedding.chunk_id)
+            .filter(
+                RepositoryChunkEmbedding.index_id == record.id,
+                RepositoryChunkEmbedding.provider == resolved_provider.name,
+                RepositoryChunkEmbedding.model == resolved_provider.model,
+            )
+            .all()
+        }
+
+    missing_chunks = [c for c in chunks if c.id not in existing_chunk_ids]
+    if missing_chunks:
+        texts = [
+            format_chunk_for_embedding(c.file_path, c.language, c.content)
+            for c in missing_chunks
+        ]
+        try:
+            vectors = resolved_provider.embed_texts(texts)
+        except EmbeddingProviderError:
+            db.rollback()
+            raise
+        if len(vectors) != len(missing_chunks):
+            db.rollback()
+            raise EmbeddingProviderError(
+                "Embedding provider returned a mismatched vector count"
+            )
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        records = [
+            RepositoryChunkEmbedding(
+                index_id=record.id,
+                chunk_id=chunk.id,
+                provider=resolved_provider.name,
+                model=resolved_provider.model,
+                dimensions=len(vec),
+                embedding_blob=pack_vector(vec),
+                created_at=now,
+            )
+            for chunk, vec in zip(missing_chunks, vectors)
+        ]
+        db.add_all(records)
+        db.commit()
+        db.refresh(record)
+
+    return to_repository_index_response(record, db=db, provider=resolved_provider)
 
 
 MAX_CHUNK_PREVIEW_CHARS = 12_000
@@ -867,7 +1042,7 @@ def get_repository_index(
     )
     if not record:
         return None
-    return to_repository_index_response(record)
+    return to_repository_index_response(record, db=db)
 
 
 def get_repository_chunk(
