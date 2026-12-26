@@ -181,3 +181,15 @@ export function FileCodeIcon(props) {
     </IconBase>
   );
 }
+
+export function NetworkIcon(props) {
+  return (
+    <IconBase {...props}>
+      <circle cx="5" cy="12" r="2.5" />
+      <circle cx="19" cy="6" r="2.5" />
+      <circle cx="19" cy="18" r="2.5" />
+      <line x1="7.3" y1="11" x2="16.7" y2="7" />
+      <line x1="7.3" y1="13" x2="16.7" y2="17" />
+    </IconBase>
+  );
+}

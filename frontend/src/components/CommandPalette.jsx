@@ -6,6 +6,7 @@ import {
   CodeIcon,
   FolderIcon,
   HistoryIcon,
+  NetworkIcon,
   OverviewIcon,
   SearchIcon,
 } from './Icons';
@@ -52,6 +53,14 @@ export default function CommandPalette({
         meta: 'Analyze local, ZIP, or GitHub sources',
         Icon: FolderIcon,
         run: () => onNavigate('projects'),
+      },
+      {
+        id: 'nav-architecture',
+        group: 'Navigation',
+        label: 'Open Architecture Explorer',
+        meta: 'Inspect symbols, imports, and dependency graph',
+        Icon: NetworkIcon,
+        run: () => onNavigate('architecture'),
       },
       {
         id: 'nav-assistant',

@@ -12,6 +12,7 @@ import '../styles/workspace.css';
 
 const OverviewWorkspace = lazy(() => import('./OverviewWorkspace'));
 const ProjectsWorkspace = lazy(() => import('./ProjectsWorkspace'));
+const ArchitectureWorkspace = lazy(() => import('./ArchitectureWorkspace'));
 const AssistantWorkspace = lazy(() => import('./AssistantWorkspace'));
 const HistoryWorkspace = lazy(() => import('./HistoryWorkspace'));
 
@@ -29,6 +30,10 @@ const VIEW_META = {
   projects: {
     title: 'Projects',
     subtitle: 'Analyze local directories, ZIP archives, and public GitHub repositories',
+  },
+  architecture: {
+    title: 'Architecture Explorer',
+    subtitle: 'Deterministic module symbols, resolved imports, and dependency graph',
   },
   assistant: {
     title: 'Repository Assistant',
@@ -438,6 +443,19 @@ export default function CodeReviewer() {
             activeAnalysis={activeAnalysis}
             apiBaseUrl={API_BASE_URL}
             onOpenAssistant={() => setActiveView('assistant')}
+          />
+        </Suspense>
+      )}
+
+      {activeView === 'architecture' && (
+        <Suspense fallback={<div className="cf-alert cf-alert-info" role="status">Loading architecture explorer...</div>}>
+          <ArchitectureWorkspace
+            activeAnalysis={activeAnalysis}
+            projectHistory={projectHistory}
+            isProjectHistoryLoading={isProjectHistoryLoading}
+            apiBaseUrl={API_BASE_URL}
+            onSelectProject={handleProjectHistorySelect}
+            onOpenProjects={() => setActiveView('projects')}
           />
         </Suspense>
       )}

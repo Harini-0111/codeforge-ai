@@ -1,0 +1,359 @@
+/* Architecture Explorer — Obsidian & Light theme consistent styles */
+
+.cf-arch-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  overflow: hidden;
+  box-shadow: var(--surface-highlight);
+}
+
+.cf-arch-metric {
+  padding: 14px 18px;
+  border-right: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cf-arch-metric:last-child {
+  border-right: none;
+}
+
+.cf-arch-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: var(--space-4);
+}
+
+.cf-arch-module-btn {
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.cf-arch-module-btn:hover {
+  border-color: var(--border-default);
+  background: var(--bg-hover);
+}
+
+.cf-arch-module-btn.is-selected {
+  border-color: var(--border-strong);
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--text-primary);
+}
+
+.cf-arch-module-path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.cf-arch-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* Interactive Dependency Graph */
+.cf-graph-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.cf-graph-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cf-graph-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}
+
+.cf-graph-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cf-legend-swatch {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.cf-legend-swatch.is-out { background: var(--signal-blue); }
+.cf-legend-swatch.is-in { background: var(--success-dot); }
+.cf-legend-swatch.is-entry {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-primary);
+}
+
+.cf-graph-viewport {
+  position: relative;
+  width: 100%;
+  max-height: 520px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-code);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.cf-graph-svg {
+  display: block;
+}
+
+.cf-graph-col-label {
+  fill: var(--text-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-family: var(--font-sans);
+}
+
+.cf-graph-edge {
+  fill: none;
+  stroke: var(--border-default);
+  stroke-width: 1.25;
+  opacity: 0.52;
+  transition: opacity var(--motion-fast) ease, stroke var(--motion-fast) ease;
+}
+
+.cf-graph-edge.is-dimmed {
+  opacity: 0.1;
+}
+
+.cf-graph-edge.is-outgoing {
+  stroke: var(--signal-blue);
+  stroke-width: 2;
+  opacity: 0.95;
+}
+
+.cf-graph-edge.is-incoming {
+  stroke: var(--success-dot);
+  stroke-width: 2;
+  opacity: 0.95;
+}
+
+.cf-graph-node {
+  cursor: pointer;
+  outline: none;
+  transition: opacity var(--motion-fast) ease;
+}
+
+.cf-graph-node.is-dimmed {
+  opacity: 0.44;
+}
+
+.cf-graph-node-rect {
+  fill: var(--bg-surface);
+  stroke: var(--border-default);
+  stroke-width: 1;
+  transition: stroke var(--motion-fast) ease, fill var(--motion-fast) ease;
+}
+
+.cf-graph-node:hover .cf-graph-node-rect,
+.cf-graph-node:focus-visible .cf-graph-node-rect {
+  stroke: var(--border-strong);
+  fill: var(--bg-elevated);
+}
+
+.cf-graph-node.is-selected .cf-graph-node-rect {
+  stroke: var(--text-primary);
+  stroke-width: 1.75;
+  fill: var(--bg-elevated);
+}
+
+.cf-graph-node.is-outgoing .cf-graph-node-rect {
+  stroke: var(--signal-blue);
+}
+
+.cf-graph-node.is-incoming .cf-graph-node-rect {
+  stroke: var(--success-dot);
+}
+
+.cf-graph-node-label {
+  fill: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.cf-graph-node-meta {
+  fill: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
+.cf-graph-entry-dot {
+  fill: var(--text-primary);
+}
+
+/* Split File Intelligence Explorer */
+.cf-arch-split {
+  display: grid;
+  grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.cf-arch-file-list {
+  max-height: 620px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cf-arch-file-row {
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.cf-arch-file-row:hover {
+  border-color: var(--border-default);
+  background: var(--bg-hover);
+}
+
+.cf-arch-file-row.is-selected {
+  border-color: var(--border-strong);
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--text-primary);
+}
+
+.cf-arch-file-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.cf-arch-file-name {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cf-arch-file-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.cf-arch-symbol-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+
+.cf-arch-dep-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+.cf-arch-dep-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.cf-arch-explain-box {
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-default);
+  border-left: 3px solid var(--text-primary);
+}
+
+@media (max-width: 1024px) {
+  .cf-arch-overview-grid,
+  .cf-arch-split {
+    grid-template-columns: 1fr;
+  }
+
+  .cf-arch-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cf-arch-metric:nth-child(2) {
+    border-right: none;
+  }
+
+  .cf-arch-metric:nth-child(1),
+  .cf-arch-metric:nth-child(2) {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+}
+
+@media (max-width: 640px) {
+  .cf-arch-metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .cf-arch-metric {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .cf-arch-metric:last-child {
+    border-bottom: none;
+  }
+}
