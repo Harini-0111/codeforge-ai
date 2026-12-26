@@ -11,6 +11,10 @@ from .project import (
     ProjectScanResponse,
 )
 from .project_analysis import ProjectAnalysis
+from .repository_architecture import (
+    RepositoryDependencyEdge,
+    RepositoryFileNode,
+)
 from .repository_index import (
     RepositoryChunk,
     RepositoryChunkEmbedding,
@@ -46,6 +50,8 @@ __all__ = [
     "ProjectScanResponse",
     "RepositoryChunk",
     "RepositoryChunkEmbedding",
+    "RepositoryDependencyEdge",
+    "RepositoryFileNode",
     "RepositoryIndex",
     "RepositoryIndexResponse",
     "RepositoryRetrievalRequest",

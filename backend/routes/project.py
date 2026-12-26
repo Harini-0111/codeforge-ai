@@ -37,6 +37,24 @@ from services.repository_retrieval_service import (
     retrieve_repository_context,
 )
 from services.project_pipeline_service import analyze_project
+from models.repository_architecture import (
+    ArchitectureDependenciesResponse,
+    ArchitectureExplainResponse,
+    ArchitectureFileDetailResponse,
+    ArchitectureOverviewResponse,
+)
+from services.repository_architecture_service import (
+    ArchitectureAnalysisNotFoundError,
+    ArchitectureFileNotFoundError,
+    ArchitectureIndexNotFoundError,
+    ArchitectureLLMProviderError,
+    ArchitectureLLMTimeoutError,
+    ArchitectureLLMUnavailableError,
+    explain_repository_architecture,
+    get_architecture_dependencies,
+    get_architecture_file_detail,
+    get_architecture_overview,
+)
 from services.embedding_service import EmbeddingProviderError
 from services.repository_index_service import (
     AnalysisNotFoundError,
@@ -256,4 +274,75 @@ def ask_project_question(
     except LLMTimeoutError as exc:
         raise HTTPException(status_code=504, detail=str(exc)) from exc
     except (LLMProviderError, LLMMalformedResponseError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/projects/{analysis_id}/architecture",
+    response_model=ArchitectureOverviewResponse,
+)
+def fetch_project_architecture(
+    analysis_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+) -> ArchitectureOverviewResponse:
+    """Return deterministic repository architecture overview and file summaries."""
+    try:
+        return get_architecture_overview(db, analysis_id)
+    except (ArchitectureAnalysisNotFoundError, ArchitectureIndexNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/projects/{analysis_id}/architecture/files/{file_id}",
+    response_model=ArchitectureFileDetailResponse,
+)
+def fetch_project_architecture_file(
+    analysis_id: int = Path(..., ge=1),
+    file_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+) -> ArchitectureFileDetailResponse:
+    """Return extracted symbols, imports, and dependency neighbors for one file."""
+    try:
+        return get_architecture_file_detail(db, analysis_id, file_id)
+    except (
+        ArchitectureAnalysisNotFoundError,
+        ArchitectureIndexNotFoundError,
+        ArchitectureFileNotFoundError,
+    ) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/projects/{analysis_id}/architecture/dependencies",
+    response_model=ArchitectureDependenciesResponse,
+)
+def fetch_project_architecture_dependencies(
+    analysis_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+) -> ArchitectureDependenciesResponse:
+    """Return directed internal dependency graph nodes and edges."""
+    try:
+        return get_architecture_dependencies(db, analysis_id)
+    except (ArchitectureAnalysisNotFoundError, ArchitectureIndexNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/projects/{analysis_id}/architecture/explain",
+    response_model=ArchitectureExplainResponse,
+)
+def explain_project_architecture(
+    analysis_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+) -> ArchitectureExplainResponse:
+    """Optionally generate a grounded AI explanation from extracted architecture facts."""
+    try:
+        return explain_repository_architecture(db, analysis_id)
+    except (ArchitectureAnalysisNotFoundError, ArchitectureIndexNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ArchitectureLLMUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ArchitectureLLMTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except ArchitectureLLMProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

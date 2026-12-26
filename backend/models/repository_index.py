@@ -60,6 +60,16 @@ class RepositoryIndex(Base):
         back_populates="index",
         cascade="all, delete-orphan",
     )
+    file_nodes = relationship(
+        "RepositoryFileNode",
+        back_populates="index",
+        cascade="all, delete-orphan",
+    )
+    dependency_edges = relationship(
+        "RepositoryDependencyEdge",
+        back_populates="index",
+        cascade="all, delete-orphan",
+    )
 
 
 class RepositoryChunk(Base):

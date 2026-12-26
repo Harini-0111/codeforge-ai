@@ -26,6 +26,10 @@ from services.embedding_service import (
 )
 from services.archive_service import BASE_STORAGE_DIR
 from services.project_scan_service import resolve_scan_path
+from services.repository_architecture_service import (
+    build_architecture_for_index,
+    delete_architecture_for_index,
+)
 from services.repository_retrieval_service import (
     delete_fts_for_index,
     ensure_fts_table,
@@ -861,6 +865,7 @@ def index_repository_analysis(
             db.flush()
         else:
             delete_fts_for_index(db, existing.id)
+            delete_architecture_for_index(db, existing.id)
             db.query(RepositoryChunkEmbedding).filter(
                 RepositoryChunkEmbedding.index_id == existing.id
             ).delete(synchronize_session=False)
@@ -896,6 +901,7 @@ def index_repository_analysis(
         db.add_all(chunk_records)
         db.flush()
         insert_fts_chunks(db, analysis.id, record.id, chunk_records)
+        build_architecture_for_index(db, record)
         db.commit()
         db.refresh(record)
     except Exception:
