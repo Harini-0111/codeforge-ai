@@ -573,7 +573,8 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
             && typeof indexInfo?.indexed_files_count === 'number'
             && typeof indexInfo?.total_chunks === 'number' && (
               <span className="repo-assistant-index-meta">
-                {indexInfo.indexed_files_count} files · {indexInfo.total_chunks} chunks indexed
+                {indexInfo.indexed_files_count} files · {indexInfo.total_chunks} chunks ·{' '}
+                {indexInfo.semantic_status === 'ready' ? 'Hybrid ready' : 'Lexical FTS5'}
               </span>
           )}
         </div>
@@ -725,7 +726,13 @@ export default function RepositoryAssistant({ analysis, apiBaseUrl }) {
                 <div>
                   <h4>Grounded answer</h4>
                   <span className="repo-assistant-helper">
-                    Based on retrieved repository evidence.
+                    Based on retrieved repository evidence
+                    {qaResponse.retrieval_method === 'hybrid_fts5_rrf'
+                      ? ' · Hybrid (FTS5 + Semantic RRF)'
+                      : qaResponse.retrieval_fallback_reason && qaResponse.retrieval_fallback_reason !== 'embedding_provider_disabled'
+                        ? ' · Lexical fallback'
+                        : ' · Lexical FTS5'}
+                    .
                   </span>
                 </div>
                 <div className="repo-assistant-answer-actions">
