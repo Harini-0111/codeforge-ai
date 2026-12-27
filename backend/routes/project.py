@@ -44,6 +44,11 @@ from models.repository_architecture import (
     ArchitectureOverviewResponse,
     ImpactAnalysisResponse,
 )
+from models.repository_symbol import (
+    SymbolIndexStatusResponse,
+    SymbolReferencesResponse,
+    SymbolSearchResponse,
+)
 from services.repository_architecture_service import (
     ArchitectureAnalysisNotFoundError,
     ArchitectureFileNotFoundError,
@@ -61,6 +66,15 @@ from services.repository_impact_service import (
     MAX_IMPACT_DEPTH,
     MIN_IMPACT_DEPTH,
     analyze_file_impact,
+)
+from services.repository_symbol_service import (
+    DEFAULT_SEARCH_LIMIT,
+    MAX_SEARCH_LIMIT,
+    SymbolNotFoundError,
+    find_symbol_references,
+    get_symbol_index_status,
+    rebuild_symbols_for_analysis,
+    search_symbols,
 )
 from services.embedding_service import EmbeddingProviderError
 from services.repository_index_service import (
@@ -376,3 +390,81 @@ def explain_project_architecture(
         raise HTTPException(status_code=504, detail=str(exc)) from exc
     except ArchitectureLLMProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/projects/{analysis_id}/symbols/status",
+    response_model=SymbolIndexStatusResponse,
+)
+def fetch_project_symbols_status(
+    analysis_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+) -> SymbolIndexStatusResponse:
+    """Return symbol index status and breakdown for a repository analysis."""
+    try:
+        return get_symbol_index_status(db, analysis_id)
+    except (ArchitectureAnalysisNotFoundError, ArchitectureIndexNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/projects/{analysis_id}/symbols/index",
+    response_model=SymbolIndexStatusResponse,
+)
+def rebuild_project_symbols(
+    analysis_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+) -> SymbolIndexStatusResponse:
+    """Rebuild the symbol index strictly from stored indexed chunks."""
+    try:
+        return rebuild_symbols_for_analysis(db, analysis_id)
+    except (ArchitectureAnalysisNotFoundError, ArchitectureIndexNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/projects/{analysis_id}/symbols/search",
+    response_model=SymbolSearchResponse,
+)
+def search_project_symbols(
+    analysis_id: int = Path(..., ge=1),
+    q: str = Query(..., min_length=1, max_length=255),
+    language: str | None = Query(default=None, max_length=64),
+    kind: str | None = Query(default=None, max_length=48),
+    limit: int = Query(default=DEFAULT_SEARCH_LIMIT, ge=1, le=MAX_SEARCH_LIMIT),
+    db: Session = Depends(get_db),
+) -> SymbolSearchResponse:
+    """Search extracted symbols scoped strictly to one repository analysis."""
+    try:
+        return search_symbols(
+            db=db,
+            analysis_id=analysis_id,
+            query=q,
+            language=language,
+            kind=kind,
+            limit=limit,
+        )
+    except (ArchitectureAnalysisNotFoundError, ArchitectureIndexNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/projects/{analysis_id}/symbols/{symbol_id}/references",
+    response_model=SymbolReferencesResponse,
+)
+def fetch_project_symbol_references(
+    analysis_id: int = Path(..., ge=1),
+    symbol_id: int = Path(..., ge=1),
+    db: Session = Depends(get_db),
+) -> SymbolReferencesResponse:
+    """Return symbol definition and conservatively detected static references."""
+    try:
+        return find_symbol_references(db, analysis_id, symbol_id)
+    except (
+        ArchitectureAnalysisNotFoundError,
+        ArchitectureIndexNotFoundError,
+        SymbolNotFoundError,
+    ) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -70,6 +70,17 @@ class RepositoryIndex(Base):
         back_populates="index",
         cascade="all, delete-orphan",
     )
+    symbols = relationship(
+        "RepositorySymbol",
+        back_populates="index",
+        cascade="all, delete-orphan",
+    )
+    symbol_index = relationship(
+        "RepositorySymbolIndex",
+        back_populates="index",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
 
 class RepositoryChunk(Base):

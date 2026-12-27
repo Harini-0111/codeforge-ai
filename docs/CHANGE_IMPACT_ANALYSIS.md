@@ -122,7 +122,7 @@ Measured locally against the full CodeForge AI repository root (`78` indexed fil
 | D | `mod_a.py` (3-node cycle fixture) | 1 | 1 | 1 | 0 | 0 | 9.05 ms |
 | E | `backend/services/repository_retrieval_service.py` | 6 | 15 | 3 | 5 | 0 | 8.29 ms |
 
-Observed limitation confirmed on real data: `frontend/src/components/CodeReviewer.jsx` loads `AssistantWorkspace.jsx` and `ProjectsWorkspace.jsx` via `React.lazy(() => import('./...'))`, so conservative static JS regex does not resolve those dynamic edges as indirect dependents of `RepositoryAssistant.jsx`.
+Observed limitation confirmed in Phase 6 and updated in Phase 7A: literal `React.lazy(() => import('./...'))` calls in `frontend/src/components/CodeReviewer.jsx` are now resolved as `dynamic_literal_import` edges, so `CodeReviewer.jsx` (d=2) and `App.jsx` (d=3) appear as indirect dependents of `RepositoryAssistant.jsx`. Computed dynamic imports remain unresolved.
 
 ## Optional AI Impact Explanation (Deferred)
 

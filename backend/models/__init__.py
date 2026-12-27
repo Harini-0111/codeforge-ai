@@ -15,6 +15,7 @@ from .repository_architecture import (
     RepositoryDependencyEdge,
     RepositoryFileNode,
 )
+from .repository_symbol import RepositorySymbol, RepositorySymbolIndex
 from .repository_index import (
     RepositoryChunk,
     RepositoryChunkEmbedding,
@@ -52,6 +53,8 @@ __all__ = [
     "RepositoryChunkEmbedding",
     "RepositoryDependencyEdge",
     "RepositoryFileNode",
+    "RepositorySymbol",
+    "RepositorySymbolIndex",
     "RepositoryIndex",
     "RepositoryIndexResponse",
     "RepositoryRetrievalRequest",

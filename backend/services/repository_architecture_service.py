@@ -48,6 +48,9 @@ JS_STATIC_IMPORT_RE = re.compile(
     re.MULTILINE,
 )
 JS_REQUIRE_RE = re.compile(r"""\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)""")
+JS_LITERAL_DYNAMIC_IMPORT_RE = re.compile(
+    r"""\bimport\s*\(\s*['"]([^'"]+)['"]\s*(?:,[^)]*)?\)"""
+)
 JS_DYNAMIC_IMPORT_RE = re.compile(r"""\bimport\s*\(\s*([^)'"\s][^)]*)\)""")
 JS_DYNAMIC_REQUIRE_RE = re.compile(r"""\brequire\s*\(\s*([^)'"\s][^)]*)\)""")
 
@@ -184,12 +187,99 @@ def detect_file_role(file_path: str, language: str) -> tuple[str, bool]:
     return "source", False
 
 
+def _scan_js_preserve_lines(source: str, *, mask_strings: bool = False, mask_non_import_strings: bool = False) -> str:
+    """Single-pass JS/TS comment (and optional string) scrubber preserving exact line numbers.
+
+    Avoids regex failures when comments contain quotes or strings contain '//' or 'import(...)'.
+    """
+    n = len(source)
+    out: list[str] = []
+    i = 0
+
+    def _is_import_string_context(pos: int) -> bool:
+        prefix = source[max(0, pos - 64):pos]
+        return bool(
+            re.search(r"(?:\bimport|\brequire)\s*\(\s*$", prefix)
+            or re.search(r"\bfrom\s+$", prefix)
+            or re.search(r"(?:^|\n|;)[ \t]*(?:import|export)\s+$", prefix)
+        )
+
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+
+        # Line comment: // ...
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+
+        # Block comment: /* ... */
+        if ch == "/" and nxt == "*":
+            i += 2
+            while i < n:
+                if source[i] == "*" and (i + 1 < n and source[i + 1] == "/"):
+                    i += 2
+                    break
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+
+        # String or template literal: '...', "...", `...`
+        if ch in ("'", '"', "`"):
+            quote = ch
+            keep_literal = False
+            if not mask_strings:
+                if mask_non_import_strings:
+                    keep_literal = quote in ("'", '"') and _is_import_string_context(i)
+                else:
+                    keep_literal = True
+
+            if keep_literal:
+                out.append(ch)
+                i += 1
+                while i < n:
+                    c = source[i]
+                    out.append(c)
+                    i += 1
+                    if c == "\\" and i < n:
+                        out.append(source[i])
+                        i += 1
+                        continue
+                    if c == quote:
+                        break
+            else:
+                out.append("'" if quote != "`" else "`")
+                i += 1
+                while i < n:
+                    c = source[i]
+                    i += 1
+                    if c == "\\" and i < n:
+                        if source[i] == "\n":
+                            out.append("\n")
+                        i += 1
+                        continue
+                    if c == "\n":
+                        out.append("\n")
+                    elif c == quote:
+                        break
+                out.append("'" if quote != "`" else "`")
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
 def _strip_js_comments(source: str) -> str:
-    without_block = JS_BLOCK_COMMENT_RE.sub(
-        lambda m: "\n" * m.group(0).count("\n"),
-        source,
-    )
-    return JS_LINE_COMMENT_RE.sub(r"\1", without_block)
+    return _scan_js_preserve_lines(source, mask_strings=False, mask_non_import_strings=False)
+
+
+def _scrub_js_for_imports(source: str) -> str:
+    return _scan_js_preserve_lines(source, mask_strings=False, mask_non_import_strings=True)
 
 
 def _line_number_at(text: str, index: int) -> int:
@@ -272,9 +362,13 @@ def parse_python_file(content: str) -> tuple[str, list[dict], list[dict], list[d
                     }
                 )
 
+    importlib_aliases: set[str] = set()
+    import_module_aliases: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
+                if alias.name == "importlib":
+                    importlib_aliases.add(alias.asname or alias.name)
                 raw_imports.append(
                     {
                         "raw": alias.name,
@@ -290,6 +384,10 @@ def parse_python_file(content: str) -> tuple[str, list[dict], list[dict], list[d
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             level = int(node.level or 0)
+            if mod == "importlib" and level == 0:
+                for alias in node.names:
+                    if alias.name == "import_module":
+                        import_module_aliases.add(alias.asname or alias.name)
             names = [alias.name for alias in node.names if alias.name != "*"]
             prefix = "." * level
             display = f"{prefix}{mod}" if mod else prefix
@@ -308,12 +406,55 @@ def parse_python_file(content: str) -> tuple[str, list[dict], list[dict], list[d
             if any(a.name == "*" for a in node.names):
                 warnings.append(f"Wildcard import at line {node.lineno}: {display}")
 
-    return "ok", classes, functions, module_defs, raw_imports, warnings
+    has_dynamic_unresolved = False
+    if importlib_aliases or import_module_aliases:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            is_import_mod_call = False
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "import_module":
+                if isinstance(node.func.value, ast.Name) and node.func.value.id in importlib_aliases:
+                    is_import_mod_call = True
+            elif isinstance(node.func, ast.Name) and node.func.id in import_module_aliases:
+                is_import_mod_call = True
+            if not is_import_mod_call:
+                continue
+
+            arg0 = node.args[0] if node.args else None
+            if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str) and arg0.value.strip():
+                spec = arg0.value.strip()
+                if spec.startswith("."):
+                    # Relative literal importlib calls require a runtime package argument.
+                    has_dynamic_unresolved = True
+                    warnings.append(
+                        f"Relative importlib.import_module('{spec}') at line {node.lineno} cannot be resolved without package context."
+                    )
+                else:
+                    raw_imports.append(
+                        {
+                            "raw": spec,
+                            "module": spec,
+                            "level": 0,
+                            "names": [],
+                            "kind": "importlib_literal",
+                            "is_relative": False,
+                            "uncertain": False,
+                            "line": int(node.lineno),
+                        }
+                    )
+            else:
+                has_dynamic_unresolved = True
+                warnings.append(
+                    f"Dynamic importlib.import_module at line {node.lineno} cannot be resolved statically."
+                )
+
+    status = "partial" if has_dynamic_unresolved else "ok"
+    return status, classes, functions, module_defs, raw_imports, warnings
 
 
 def parse_js_ts_file(content: str) -> tuple[str, list[dict], list[dict], list[dict], list[dict], list[str]]:
     """Conservative JS/JSX/TS/TSX extractor (NOT a full AST parser)."""
-    cleaned = _strip_js_comments(content)
+    cleaned = _scrub_js_for_imports(content)
     warnings: list[str] = [
         "Conservative regex/token extraction used (not a full JS/TS AST parser)."
     ]
@@ -385,6 +526,25 @@ def parse_js_ts_file(content: str) -> tuple[str, list[dict], list[dict], list[di
                 "level": 0,
                 "names": [],
                 "kind": "require",
+                "is_relative": spec.startswith("."),
+                "uncertain": False,
+                "line": line,
+            }
+        )
+
+    for match in JS_LITERAL_DYNAMIC_IMPORT_RE.finditer(cleaned):
+        spec = match.group(1).strip()
+        line = _line_number_at(cleaned, match.start())
+        if not spec or (spec, line) in seen_imports:
+            continue
+        seen_imports.add((spec, line))
+        raw_imports.append(
+            {
+                "raw": spec,
+                "module": spec,
+                "level": 0,
+                "names": [],
+                "kind": "dynamic_literal_import",
                 "is_relative": spec.startswith("."),
                 "uncertain": False,
                 "line": line,
@@ -644,6 +804,12 @@ def build_architecture_for_index(
                 resolved_edges_by_pair[pair] = (imp["raw"], imp["kind"])
                 outgoing_counts[pf.file_path] += 1
                 incoming_counts[resolved_path] += 1
+            elif resolved_path:
+                # Prefer a static import kind over a dynamic literal kind when both exist.
+                pair = (pf.file_path, resolved_path)
+                existing_kind = resolved_edges_by_pair.get(pair, ("", ""))[1]
+                if existing_kind in {"dynamic_literal_import", "importlib_literal"} and imp["kind"] not in {"dynamic_literal_import", "importlib_literal"}:
+                    resolved_edges_by_pair[pair] = (imp["raw"], imp["kind"])
         resolved_imports_by_file[pf.file_path] = import_records
 
     nodes: list[RepositoryFileNode] = []

@@ -75,6 +75,11 @@ class RepositoryFileNode(Base):
         back_populates="target_file",
         cascade="all, delete-orphan",
     )
+    symbols = relationship(
+        "RepositorySymbol",
+        back_populates="file_node",
+        cascade="all, delete-orphan",
+    )
 
 
 class RepositoryDependencyEdge(Base):
