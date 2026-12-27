@@ -10,6 +10,7 @@ import {
   OverviewIcon,
   SidebarToggleIcon,
   SunIcon,
+  SymbolIcon,
 } from './Icons';
 
 const NAV_ITEMS = [
@@ -17,6 +18,7 @@ const NAV_ITEMS = [
   { id: 'review', label: 'Code Review', Icon: CodeIcon },
   { id: 'projects', label: 'Projects', Icon: FolderIcon },
   { id: 'architecture', label: 'Architecture', Icon: NetworkIcon },
+  { id: 'symbols', label: 'Symbols', Icon: SymbolIcon },
   { id: 'assistant', label: 'Repository Assistant', Icon: AssistantIcon },
   { id: 'history', label: 'History', Icon: HistoryIcon },
 ];

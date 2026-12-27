@@ -723,3 +723,128 @@ class SymbolAuditEdgeCaseTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/projects/{repo_id}/symbols/search?q=%25_").status_code, 200)
         self.assertEqual(self.client.get(f"/api/projects/{repo_id}/symbols/search?q=fn&language=rust").json()["total_matches"], 0)
         self.assertEqual(self.client.get(f"/api/projects/{repo_id}/symbols/search?q=fn&kind=invalid").json()["total_matches"], 0)
+
+    def test_file_source_window_endpoint(self):
+        lines = [f"line_{i} = {i}" for i in range(1, 51)]
+        repo_a = self._create_repo("src-win-a", {"big.py": "\n".join(lines) + "\n"})
+        repo_b = self._create_repo("src-win-b", {"other.py": "secret = 1\n"})
+        ov_a = self.client.get(f"/api/projects/{repo_a}/architecture").json()
+        big_id = next(f["file_id"] for f in ov_a["files"] if f["file_path"] == "big.py")
+
+        res = self.client.get(
+            f"/api/projects/{repo_a}/architecture/files/{big_id}/source?line=25&radius=3"
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["start_line"], 22)
+        self.assertEqual(body["end_line"], 28)
+        self.assertEqual(body["highlight_line"], 25)
+        self.assertIn("line_25 = 25", body["content"])
+        self.assertNotIn(str(self.root), res.text)
+
+        # Validation & cross-analysis isolation
+        self.assertEqual(
+            self.client.get(f"/api/projects/{repo_a}/architecture/files/{big_id}/source?line=0").status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.get(f"/api/projects/{repo_a}/architecture/files/{big_id}/source?line=1&radius=99").status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.get(f"/api/projects/{repo_b}/architecture/files/{big_id}/source?line=1").status_code,
+            404,
+        )
+
+    def test_js_export_detection_trailing_named_and_negative_cases(self):
+        src = (
+            "// export default CommentedOnly;\n"
+            "const str = 'export { StringOnly };';\n"
+            "function App() { return null; }\n"
+            "function Header() { return null; }\n"
+            "function AliasMe() { return null; }\n"
+            "function PrivateFn() { return null; }\n"
+            "function ReExportedLocal() { return null; }\n"
+            "export default function InlineDefault() { return null; }\n"
+            "export function InlineNamed() { return null; }\n"
+            "export const InlineArrow = () => null;\n"
+            "export default App;\n"
+            "export { Header, AliasMe as default };\n"
+            "export { ReExportedLocal } from './other';\n"
+        )
+        status, syms = extract_js_ts_symbols(src)
+        self.assertEqual(status, "ok")
+        # Ensure zero duplicate symbol records created by export post-pass
+        names_list = [s["name"] for s in syms]
+        self.assertEqual(len(names_list), len(set(names_list)))
+        by_name = {s["name"]: s for s in syms}
+
+        self.assertTrue(by_name["App"]["is_exported"])
+        self.assertTrue(by_name["Header"]["is_exported"])
+        self.assertTrue(by_name["AliasMe"]["is_exported"])
+        self.assertTrue(by_name["InlineDefault"]["is_exported"])
+        self.assertTrue(by_name["InlineNamed"]["is_exported"])
+        self.assertTrue(by_name["InlineArrow"]["is_exported"])
+        # Negative cases MUST stay non-exported
+        self.assertFalse(by_name["PrivateFn"]["is_exported"])
+        self.assertFalse(by_name["ReExportedLocal"]["is_exported"])
+        self.assertNotIn("CommentedOnly", by_name)
+        self.assertNotIn("StringOnly", by_name)
+
+    def test_source_window_boundaries_blank_lines_radii_and_truncation(self):
+        from models.repository_index import RepositoryChunk
+        from models.repository_architecture import RepositoryFileNode
+
+        # Multi-chunk file with blank lines (~120 lines) to exercise middle, boundary, first/last
+        raw_lines = []
+        for i in range(1, 121):
+            raw_lines.append("" if i % 10 == 0 else f"val_{i} = {i}")
+        repo_id = self._create_repo("win-audit", {"long_mod.py": "\n".join(raw_lines) + "\n"})
+        ov = self.client.get(f"/api/projects/{repo_id}/architecture").json()
+        fid = next(f["file_id"] for f in ov["files"] if f["file_path"] == "long_mod.py")
+
+        # First line with radius=0
+        r0 = self.client.get(f"/api/projects/{repo_id}/architecture/files/{fid}/source?line=1&radius=0").json()
+        self.assertEqual(r0["start_line"], 1)
+        self.assertEqual(r0["end_line"], 1)
+        self.assertEqual(r0["highlight_line"], 1)
+        self.assertEqual(r0["content"], "val_1 = 1")
+
+        # Last non-blank indexed line with default radius (12) — trailing blank EOF line is dropped by splitlines()
+        rlast = self.client.get(f"/api/projects/{repo_id}/architecture/files/{fid}/source?line=119").json()
+        self.assertEqual(rlast["end_line"], 119)
+        self.assertEqual(rlast["highlight_line"], 119)
+        self.assertTrue(rlast["content"].endswith("val_119 = 119"))
+
+        # Middle around blank line 60 with max radius (40)
+        rmid = self.client.get(f"/api/projects/{repo_id}/architecture/files/{fid}/source?line=60&radius=40").json()
+        self.assertEqual(rmid["start_line"], 20)
+        self.assertEqual(rmid["end_line"], 100)
+        self.assertEqual(rmid["highlight_line"], 60)
+        mid_lines = rmid["content"].split("\n")
+        self.assertEqual(len(mid_lines), 81)
+        # Blank line 60 is preserved at exact offset 40, and val_61 = 61 is right after!
+        self.assertEqual(mid_lines[40], "")
+        self.assertEqual(mid_lines[41], "val_61 = 61")
+
+        # Character truncation test (MAX_SOURCE_WINDOW_CHARS = 12000)
+        huge_lines = [f"v_{i} = '" + ("x" * 220) + "'" for i in range(1, 80)]
+        huge_repo = self._create_repo("huge-win", {"huge.py": "\n".join(huge_lines) + "\n"})
+        hov = self.client.get(f"/api/projects/{huge_repo}/architecture").json()
+        hfid = next(f["file_id"] for f in hov["files"] if f["file_path"] == "huge.py")
+        rhuge = self.client.get(f"/api/projects/{huge_repo}/architecture/files/{hfid}/source?line=40&radius=40").json()
+        self.assertTrue(rhuge["truncated"])
+        self.assertLessEqual(len(rhuge["content"]), 12000)
+
+        # Missing chunk content returns empty content cleanly
+        idx = self.db.query(RepositoryIndex).filter(RepositoryIndex.analysis_id == repo_id).first()
+        self.db.query(RepositoryChunk).filter(RepositoryChunk.index_id == idx.id).delete()
+        self.db.commit()
+        rempty = self.client.get(f"/api/projects/{repo_id}/architecture/files/{fid}/source?line=1").json()
+        self.assertEqual(rempty["content"], "")
+        self.assertEqual(rempty["total_lines"], 0)
+        self.assertIsNone(rempty["highlight_line"])
+        self.assertEqual(
+            self.client.get(f"/api/projects/{repo_id}/architecture/files/99999/source?line=1").status_code,
+            404,
+        )

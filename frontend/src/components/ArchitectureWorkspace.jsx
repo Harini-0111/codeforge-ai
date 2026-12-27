@@ -41,8 +41,14 @@ export default function ArchitectureWorkspace({
   apiBaseUrl,
   onSelectProject,
   onOpenProjects,
+  initialTarget = null,
 }) {
   const analysisId = activeAnalysis?.id ?? null;
+  const consumedTargetNonceRef = useRef(null);
+  const initialTargetRef = useRef(initialTarget);
+  useEffect(() => {
+    initialTargetRef.current = initialTarget;
+  }, [initialTarget]);
 
   const [archState, setArchState] = useState({
     key: null,
@@ -181,15 +187,58 @@ export default function ArchitectureWorkspace({
           graphData: depRes.data,
           error: '',
         });
-        const firstImportant = ovRes.data?.important_modules?.[0]?.file_id
-          ?? ovRes.data?.files?.[0]?.file_id
-          ?? null;
+        const pending = initialTargetRef.current;
+        const hasPendingTarget = (
+          pending
+          && pending.analysisId === analysisId
+          && pending.fileId
+          && consumedTargetNonceRef.current !== pending.nonce
+          && (ovRes.data?.files || []).some((f) => f.file_id === pending.fileId)
+        );
+        const firstImportant = hasPendingTarget
+          ? pending.fileId
+          : (ovRes.data?.important_modules?.[0]?.file_id
+            ?? ovRes.data?.files?.[0]?.file_id
+            ?? null);
         setSelectedFile({ analysisId, fileId: firstImportant });
         setSourcePreview(null);
         setIsSourceOpen(false);
-        setIsImpactOpen(false);
-        setImpactState({ key: null, status: 'idle', data: null, error: '' });
         setExplainState({ status: 'idle', data: null, error: '' });
+
+        if (hasPendingTarget && pending.openImpact) {
+          consumedTargetNonceRef.current = pending.nonce;
+          const reqDepth = 3;
+          const reqKey = `${analysisId}:${firstImportant}:${reqDepth}`;
+          impactAbortRef.current?.abort();
+          const impController = new AbortController();
+          impactAbortRef.current = impController;
+          setImpactDepth(reqDepth);
+          setIsImpactOpen(true);
+          setImpactState({ key: reqKey, status: 'loading', data: null, error: '' });
+          axios
+            .get(`${apiBaseUrl}/api/projects/${analysisId}/architecture/files/${firstImportant}/impact`, {
+              params: { depth: reqDepth },
+              signal: impController.signal,
+            })
+            .then((impRes) => {
+              if (!impController.signal.aborted) {
+                setImpactState({ key: reqKey, status: 'ready', data: impRes.data, error: '' });
+              }
+            })
+            .catch((impErr) => {
+              if (isCanceled(impErr) || impController.signal.aborted) return;
+              setImpactState({
+                key: reqKey,
+                status: 'error',
+                data: null,
+                error: 'Could not compute change impact analysis for this file.',
+              });
+            });
+        } else {
+          if (hasPendingTarget) consumedTargetNonceRef.current = pending.nonce;
+          setIsImpactOpen(false);
+          setImpactState({ key: null, status: 'idle', data: null, error: '' });
+        }
       })
       .catch((err) => {
         if (isCanceled(err) || controller.signal.aborted) return;

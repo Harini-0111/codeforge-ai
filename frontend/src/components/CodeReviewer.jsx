@@ -13,6 +13,7 @@ import '../styles/workspace.css';
 const OverviewWorkspace = lazy(() => import('./OverviewWorkspace'));
 const ProjectsWorkspace = lazy(() => import('./ProjectsWorkspace'));
 const ArchitectureWorkspace = lazy(() => import('./ArchitectureWorkspace'));
+const SymbolsWorkspace = lazy(() => import('./SymbolsWorkspace'));
 const AssistantWorkspace = lazy(() => import('./AssistantWorkspace'));
 const HistoryWorkspace = lazy(() => import('./HistoryWorkspace'));
 
@@ -35,6 +36,10 @@ const VIEW_META = {
     title: 'Architecture Explorer',
     subtitle: 'Deterministic module symbols, resolved imports, and dependency graph',
   },
+  symbols: {
+    title: 'Symbols',
+    subtitle: 'Search repository symbol definitions, source lines, and static references',
+  },
   assistant: {
     title: 'Repository Assistant',
     subtitle: 'Ask questions grounded strictly in indexed repository evidence',
@@ -51,6 +56,7 @@ function isCanceledError(err) {
 
 export default function CodeReviewer() {
   const [activeView, setActiveView] = useState('review');
+  const [architectureTarget, setArchitectureTarget] = useState(null);
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
     try {
@@ -456,6 +462,31 @@ export default function CodeReviewer() {
             apiBaseUrl={API_BASE_URL}
             onSelectProject={handleProjectHistorySelect}
             onOpenProjects={() => setActiveView('projects')}
+            initialTarget={architectureTarget}
+          />
+        </Suspense>
+      )}
+
+      {activeView === 'symbols' && (
+        <Suspense fallback={<div className="cf-alert cf-alert-info" role="status">Loading symbols workspace...</div>}>
+          <SymbolsWorkspace
+            activeAnalysis={activeAnalysis}
+            projectHistory={projectHistory}
+            isProjectHistoryLoading={isProjectHistoryLoading}
+            apiBaseUrl={API_BASE_URL}
+            onSelectProject={handleProjectHistorySelect}
+            onOpenProjects={() => setActiveView('projects')}
+            onOpenInArchitecture={(fileId, openImpact = false) => {
+              if (activeAnalysis?.id && fileId) {
+                setArchitectureTarget({
+                  analysisId: activeAnalysis.id,
+                  fileId,
+                  openImpact: Boolean(openImpact),
+                  nonce: Date.now(),
+                });
+              }
+              setActiveView('architecture');
+            }}
           />
         </Suspense>
       )}

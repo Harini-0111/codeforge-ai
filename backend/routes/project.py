@@ -42,6 +42,7 @@ from models.repository_architecture import (
     ArchitectureExplainResponse,
     ArchitectureFileDetailResponse,
     ArchitectureOverviewResponse,
+    FileSourceWindowResponse,
     ImpactAnalysisResponse,
 )
 from models.repository_symbol import (
@@ -60,6 +61,7 @@ from services.repository_architecture_service import (
     get_architecture_dependencies,
     get_architecture_file_detail,
     get_architecture_overview,
+    get_file_source_window,
 )
 from services.repository_impact_service import (
     DEFAULT_IMPACT_DEPTH,
@@ -331,6 +333,30 @@ def fetch_project_architecture_file(
         ArchitectureFileNotFoundError,
     ) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/projects/{analysis_id}/architecture/files/{file_id}/source",
+    response_model=FileSourceWindowResponse,
+)
+def fetch_project_architecture_file_source(
+    analysis_id: int = Path(..., ge=1),
+    file_id: int = Path(..., ge=1),
+    line: int = Query(default=1, ge=1),
+    radius: int = Query(default=12, ge=0, le=40),
+    db: Session = Depends(get_db),
+) -> FileSourceWindowResponse:
+    """Return a bounded, read-only source line window strictly from stored chunks."""
+    try:
+        return get_file_source_window(db, analysis_id, file_id, line=line, radius=radius)
+    except (
+        ArchitectureAnalysisNotFoundError,
+        ArchitectureIndexNotFoundError,
+        ArchitectureFileNotFoundError,
+    ) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get(

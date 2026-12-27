@@ -62,6 +62,16 @@ Measured locally on CodeForge AI itself (after Phase 7A audit refinements):
 - Python reference lookup (`build_architecture_for_index`): `195.32 ms` (`1` definition + `2` exact syntactic references).
 - Newly detected `dynamic_literal_import` edges: `11` (`React.lazy` chunks including `CodeReviewer.jsx → AssistantWorkspace.jsx`), enabling Change Impact Analysis on `RepositoryAssistant.jsx` to now surface `CodeReviewer.jsx` (d=2) and `App.jsx` (d=3) as indirect dependents.
 
+## Symbols Workspace (Phase 7B)
+
+Open **Symbols** from the sidebar navigation (between **Architecture** and **Repository Assistant**) or press `Ctrl+K` / `Cmd+K` and choose **Open Symbols Workspace**.
+
+- **Search & filters:** Debounced (`250ms`), whitespace-safe repository-scoped search with `AbortController` cancellation and out-of-order response protection. Language and symbol kind filters reflect actual counts returned by `/symbols/status`.
+- **Definitions & source preview:** Selecting a symbol loads metadata and a bounded, syntax-highlighted source window around the definition line (`GET /api/projects/{analysis_id}/architecture/files/{file_id}/source?line=<n>&radius=12`), highlighting the active line in both dark (`oneDark`) and light (`oneLight`) themes.
+- **References:** Displays counts by classification (`definition`, `exact_syntactic_reference`, `possible_attribute_reference`, `unresolved`). Clicking any reference opens its containing file's source preview directly at that line. For JavaScript/TypeScript (`support_status: "unsupported"`), the UI explicitly states that reference analysis is unavailable instead of showing "No references".
+- **Cross-feature navigation:** **Open in Architecture** selects the containing file in Architecture Explorer; **Analyze impact** opens Architecture Explorer and runs Change Impact Analysis on that exact `file_id` (even when the file is outside the 120-node UI graph cap).
+- **Index management:** Handles `ready`, `empty`, `not_built`, `failed`, and unindexed `404` states cleanly, with an explicit **Rebuild symbols** button (`POST /symbols/index`).
+
 ## Access Control Note
 
 CodeForge AI is currently a local single-user application with no authentication or user-ownership middleware. Repository scoping enforces `analysis_id` isolation across projects, but API auth is intentionally outside Phase 7A scope.
@@ -69,7 +79,7 @@ CodeForge AI is currently a local single-user application with no authentication
 ## Limitations
 
 - Static analysis cannot prove runtime behavior, dynamic dispatch, monkey-patching, reflection, or configuration-driven loading.
-- JS/TS symbol extraction is conservative regex (object methods, computed names, TypeScript interfaces/types, and complex re-exports are not extracted).
+- JS/TS symbol extraction is conservative regex (object methods, computed names, TypeScript interfaces/types, and re-exports like `export { Foo } from './other'` are not extracted or resolved). Separate trailing `export default Identifier;`, `export { Identifier };`, `export { Identifier as default };`, and `export { A, B };` statements *are* recognized conservatively when updating existing extracted symbol records (no duplicates created).
 - JS/TS reference resolution is explicitly unsupported without a full parser/typechecker.
 - Python `ast.Attribute` matches are name-only and ambiguous when multiple classes share a method/attribute name.
 - Python conditional or computed `importlib.import_module(expr)` calls are not resolved.

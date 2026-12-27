@@ -76,6 +76,14 @@ JS_VAR_ARROW_RE = re.compile(
 JS_VAR_FUNC_EXPR_RE = re.compile(
     r"(?:^|[\n;])[ \t]*(export[ \t]+)?(?:const|let|var)[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*=[ \t]*(async[ \t]+)?function[ \t]*\*?[ \t]*[A-Za-z_$0-9]*[ \t]*\(",
 )
+JS_EXPORT_DEFAULT_IDENT_RE = re.compile(
+    r"(?:^|[\n;])[ \t]*export[ \t]+default[ \t]+([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*(?:;|$|\n)",
+)
+JS_EXPORT_NAMED_LIST_RE = re.compile(
+    r"(?:^|[\n;])[ \t]*export[ \t]*\{([^}]+)\}[ \t]*(?!from\b)(?:;|$|\n)",
+)
+JS_IDENT_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
+JS_EXPORT_KEYWORDS = {"function", "class", "async", "const", "let", "var", "new", "true", "false", "null"}
 
 JS_SYMBOL_LIMITATION = (
     "JavaScript/TypeScript symbol extraction uses conservative regex after single-pass "
@@ -245,6 +253,31 @@ def extract_js_ts_symbols(content: str) -> tuple[str, list[dict]]:
     for m in JS_VAR_FUNC_EXPR_RE.finditer(cleaned):
         kind = "async_function" if m.group(3) else "function"
         _add(m.group(2), kind, m.start(), m.group(0), bool(m.group(1)))
+
+    # Conservative post-pass for separate export statements (no duplicate records).
+    exported_names: set[str] = set()
+    for m in JS_EXPORT_DEFAULT_IDENT_RE.finditer(cleaned):
+        ident = m.group(1)
+        if ident not in JS_EXPORT_KEYWORDS:
+            exported_names.add(ident)
+    for m in JS_EXPORT_NAMED_LIST_RE.finditer(cleaned):
+        spec_list = m.group(1)
+        # Skip trailing `from '...'` re-exports even if whitespace precedes `from`.
+        after = cleaned[m.end():].lstrip()
+        if after.startswith("from ") or after.startswith("from'") or after.startswith('from"'):
+            continue
+        for raw_item in spec_list.split(","):
+            item = raw_item.strip()
+            if not item:
+                continue
+            local_name = re.split(r"\s+as\s+", item, maxsplit=1)[0].strip()
+            if JS_IDENT_RE.match(local_name) and local_name not in JS_EXPORT_KEYWORDS:
+                exported_names.add(local_name)
+
+    if exported_names:
+        for sym in symbols:
+            if not sym["is_exported"] and sym["name"] in exported_names:
+                sym["is_exported"] = True
 
     symbols.sort(key=lambda s: (s["start_line"], s["name"], s["kind"]))
     return "ok", symbols

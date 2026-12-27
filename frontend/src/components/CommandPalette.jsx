@@ -9,6 +9,7 @@ import {
   NetworkIcon,
   OverviewIcon,
   SearchIcon,
+  SymbolIcon,
 } from './Icons';
 
 gsap.registerPlugin(useGSAP);
@@ -61,6 +62,14 @@ export default function CommandPalette({
         meta: 'Inspect symbols, imports, and dependency graph',
         Icon: NetworkIcon,
         run: () => onNavigate('architecture'),
+      },
+      {
+        id: 'nav-symbols',
+        group: 'Navigation',
+        label: 'Open Symbols Workspace',
+        meta: 'Search definitions, source previews, and references',
+        Icon: SymbolIcon,
+        run: () => onNavigate('symbols'),
       },
       {
         id: 'nav-assistant',

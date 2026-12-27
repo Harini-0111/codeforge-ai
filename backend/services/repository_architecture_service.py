@@ -21,6 +21,7 @@ from models.repository_architecture import (
     DependencyGraphEdge,
     DependencyGraphNode,
     DependencyRef,
+    FileSourceWindowResponse,
     ImportEntry,
     ImportantModuleItem,
     RepositoryDependencyEdge,
@@ -1262,4 +1263,102 @@ def explain_repository_architecture(
         explanation=explanation.strip(),
         referenced_files=referenced,
         model_used=MODEL_NAME,
+    )
+
+
+MAX_SOURCE_WINDOW_RADIUS = 40
+MAX_SOURCE_WINDOW_CHARS = 12000
+
+
+def get_file_source_window(
+    db: Session,
+    analysis_id: int,
+    file_id: int,
+    line: int = 1,
+    radius: int = 12,
+) -> FileSourceWindowResponse:
+    """Return a bounded, read-only line window strictly from stored repository chunks.
+
+    Never accesses the local filesystem. Scoped strictly to `analysis_id` + `file_id`.
+    """
+    if line < 1:
+        raise ValueError("line must be >= 1")
+    if radius < 0 or radius > MAX_SOURCE_WINDOW_RADIUS:
+        raise ValueError(f"radius must be between 0 and {MAX_SOURCE_WINDOW_RADIUS}")
+
+    _, index = ensure_architecture_for_analysis(db, analysis_id)
+    node = (
+        db.query(RepositoryFileNode)
+        .join(RepositoryIndex, RepositoryFileNode.index_id == RepositoryIndex.id)
+        .filter(
+            RepositoryFileNode.id == file_id,
+            RepositoryIndex.id == index.id,
+            RepositoryIndex.analysis_id == analysis_id,
+        )
+        .first()
+    )
+    if not node or not _is_safe_relative_path(node.file_path):
+        raise ArchitectureFileNotFoundError("Architecture file node not found")
+
+    file_chunks = (
+        db.query(RepositoryChunk)
+        .filter(
+            RepositoryChunk.index_id == index.id,
+            RepositoryChunk.file_path == node.file_path,
+        )
+        .order_by(RepositoryChunk.chunk_index.asc())
+        .all()
+    )
+    if not file_chunks:
+        return FileSourceWindowResponse(
+            analysis_id=analysis_id,
+            file_id=node.id,
+            file_path=node.file_path,
+            language=node.language,
+            start_line=1,
+            end_line=0,
+            highlight_line=None,
+            total_lines=0,
+            content="",
+            truncated=False,
+        )
+
+    lines_by_num: dict[int, str] = {}
+    max_line = 0
+    seen_single_lines: set[int] = set()
+    has_sliced_long_line = False
+    for ch in file_chunks:
+        chunk_lines = (ch.content or "").splitlines()
+        if ch.start_line == ch.end_line and len(chunk_lines) == 1:
+            if ch.start_line in seen_single_lines:
+                has_sliced_long_line = True
+                continue
+            seen_single_lines.add(ch.start_line)
+        for offset, text_line in enumerate(chunk_lines):
+            ln = ch.start_line + offset
+            if ln not in lines_by_num:
+                lines_by_num[ln] = text_line
+            if ln > max_line:
+                max_line = ln
+
+    clamped_target = min(max(1, line), max_line) if max_line > 0 else 1
+    start_line = max(1, clamped_target - radius)
+    end_line = min(max_line, clamped_target + radius)
+    snippet = "\n".join(lines_by_num.get(i, "") for i in range(start_line, end_line + 1))
+    truncated = has_sliced_long_line
+    if len(snippet) > MAX_SOURCE_WINDOW_CHARS:
+        snippet = snippet[:MAX_SOURCE_WINDOW_CHARS]
+        truncated = True
+
+    return FileSourceWindowResponse(
+        analysis_id=analysis_id,
+        file_id=node.id,
+        file_path=node.file_path,
+        language=node.language,
+        start_line=start_line,
+        end_line=end_line,
+        highlight_line=clamped_target if max_line > 0 else None,
+        total_lines=max_line,
+        content=snippet,
+        truncated=truncated,
     )

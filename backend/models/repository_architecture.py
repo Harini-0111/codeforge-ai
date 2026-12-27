@@ -337,3 +337,16 @@ class ImpactAnalysisResponse(BaseModel):
     coverage: ImpactCoverage
     warnings: list[str]
     truncated: bool = False
+
+
+class FileSourceWindowResponse(BaseModel):
+    analysis_id: int
+    file_id: int
+    file_path: str
+    language: str
+    start_line: int
+    end_line: int
+    highlight_line: int | None = None
+    total_lines: int
+    content: str
+    truncated: bool = False
