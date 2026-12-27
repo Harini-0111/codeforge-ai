@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import ArchitectureGraph from './ArchitectureGraph';
+import ArchitectureImpactPanel from './ArchitectureImpactPanel';
 import { FileCodeIcon, NetworkIcon, SparkIcon } from './Icons';
 import {
   formatSourceLabel,
@@ -70,9 +71,18 @@ export default function ArchitectureWorkspace({
   const [isSourceOpen, setIsSourceOpen] = useState(false);
 
   const [explainState, setExplainState] = useState({ status: 'idle', data: null, error: '' });
+  const [impactDepth, setImpactDepth] = useState(3);
+  const [impactState, setImpactState] = useState({
+    key: null,
+    status: 'idle',
+    data: null,
+    error: '',
+  });
+  const [isImpactOpen, setIsImpactOpen] = useState(false);
 
   const fileAbortRef = useRef(null);
   const chunkAbortRef = useRef(null);
+  const impactAbortRef = useRef(null);
 
   const archKey = analysisId ? `${analysisId}:${retryTick}` : null;
   const overview = archState.key === archKey ? archState.overview : null;
@@ -85,7 +95,74 @@ export default function ArchitectureWorkspace({
   const fileError = fileState.key === fileKey ? fileState.error : '';
   const isFileLoading = Boolean(fileKey && fileState.key !== fileKey);
 
+  const impactKey = analysisId && selectedFileId ? `${analysisId}:${selectedFileId}:${impactDepth}` : null;
+  const activeImpactState = useMemo(() => {
+    if (!isImpactOpen || !impactKey) {
+      return { status: 'idle', data: null, error: '' };
+    }
+    if (impactState.key !== impactKey) {
+      return { status: 'idle', data: null, error: '' };
+    }
+    return {
+      status: impactState.status,
+      data: impactState.data,
+      error: impactState.error,
+    };
+  }, [isImpactOpen, impactKey, impactState]);
+  const activeImpactData = isImpactOpen && activeImpactState.status === 'ready'
+    ? activeImpactState.data
+    : null;
+
+  const clearImpact = useCallback(() => {
+    impactAbortRef.current?.abort();
+    setIsImpactOpen(false);
+    setImpactState({ key: null, status: 'idle', data: null, error: '' });
+  }, []);
+
+  const handleSelectFile = useCallback((fileId) => {
+    impactAbortRef.current?.abort();
+    setIsImpactOpen(false);
+    setImpactState({ key: null, status: 'idle', data: null, error: '' });
+    setSelectedFileId(fileId);
+  }, [setSelectedFileId]);
+
+  const runImpactAnalysis = useCallback(async (depthOverride) => {
+    const targetDepth = typeof depthOverride === 'number' ? depthOverride : impactDepth;
+    if (!analysisId || !selectedFileId) return;
+    const reqKey = `${analysisId}:${selectedFileId}:${targetDepth}`;
+    impactAbortRef.current?.abort();
+    const controller = new AbortController();
+    impactAbortRef.current = controller;
+    setIsImpactOpen(true);
+    setImpactState({ key: reqKey, status: 'loading', data: null, error: '' });
+    try {
+      const res = await axios.get(
+        `${apiBaseUrl}/api/projects/${analysisId}/architecture/files/${selectedFileId}/impact`,
+        { params: { depth: targetDepth }, signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      setImpactState({ key: reqKey, status: 'ready', data: res.data, error: '' });
+    } catch (err) {
+      if (isCanceled(err) || controller.signal.aborted) return;
+      const status = err?.response?.status;
+      const msg = status === 404
+        ? 'Could not find this file in the indexed repository architecture.'
+        : 'Could not compute change impact analysis for this file.';
+      setImpactState({ key: reqKey, status: 'error', data: null, error: msg });
+    }
+  }, [analysisId, selectedFileId, impactDepth, apiBaseUrl]);
+
+  const handleDepthChange = useCallback((newDepth) => {
+    setImpactDepth(newDepth);
+    if (isImpactOpen && analysisId && selectedFileId) {
+      runImpactAnalysis(newDepth);
+    }
+  }, [isImpactOpen, analysisId, selectedFileId, runImpactAnalysis]);
+
   const loadArchitecture = useCallback(() => {
+    impactAbortRef.current?.abort();
+    setIsImpactOpen(false);
+    setImpactState({ key: null, status: 'idle', data: null, error: '' });
     setRetryTick((n) => n + 1);
   }, []);
 
@@ -110,6 +187,8 @@ export default function ArchitectureWorkspace({
         setSelectedFile({ analysisId, fileId: firstImportant });
         setSourcePreview(null);
         setIsSourceOpen(false);
+        setIsImpactOpen(false);
+        setImpactState({ key: null, status: 'idle', data: null, error: '' });
         setExplainState({ status: 'idle', data: null, error: '' });
       })
       .catch((err) => {
@@ -126,6 +205,7 @@ export default function ArchitectureWorkspace({
       controller.abort();
       fileAbortRef.current?.abort();
       chunkAbortRef.current?.abort();
+      impactAbortRef.current?.abort();
     };
   }, [analysisId, archKey, apiBaseUrl]);
 
@@ -437,7 +517,7 @@ export default function ArchitectureWorkspace({
                       key={mod.file_id}
                       type="button"
                       className={`cf-arch-module-btn ${selectedFileId === mod.file_id ? 'is-selected' : ''}`}
-                      onClick={() => setSelectedFileId(mod.file_id)}
+                      onClick={() => handleSelectFile(mod.file_id)}
                     >
                       <div className="cf-list-top">
                         <span className="cf-arch-module-path">{mod.file_path}</span>
@@ -481,11 +561,20 @@ export default function ArchitectureWorkspace({
                     <option key={r} value={r}>{r}</option>
                   ))}
                 </select>
+                {activeImpactData && (
+                  <button
+                    type="button"
+                    className="cf-btn cf-btn-secondary cf-btn-sm"
+                    onClick={clearImpact}
+                  >
+                    Exit impact view
+                  </button>
+                )}
                 {selectedFileId && (
                   <button
                     type="button"
                     className="cf-btn cf-btn-ghost cf-btn-sm"
-                    onClick={() => setSelectedFileId(null)}
+                    onClick={() => handleSelectFile(null)}
                   >
                     Clear selection
                   </button>
@@ -499,13 +588,26 @@ export default function ArchitectureWorkspace({
                   edges={graphData.edges}
                   truncated={graphData.truncated}
                   selectedFileId={selectedFileId}
-                  onSelectFile={setSelectedFileId}
+                  onSelectFile={handleSelectFile}
                   searchQuery={searchQuery}
                   roleFilter={roleFilter}
+                  impactData={activeImpactData}
                 />
               )}
             </div>
           </section>
+
+          {isImpactOpen && selectedFileId && (
+            <ArchitectureImpactPanel
+              filePath={fileDetail?.file_path}
+              depth={impactDepth}
+              onDepthChange={handleDepthChange}
+              impactState={activeImpactState}
+              onRunImpact={() => runImpactAnalysis(impactDepth)}
+              onClearImpact={clearImpact}
+              onSelectFile={handleSelectFile}
+            />
+          )}
 
           <div className="cf-arch-split">
             <section className="cf-panel" aria-label="Architecture file list">
@@ -518,7 +620,7 @@ export default function ArchitectureWorkspace({
                     key={f.file_id}
                     type="button"
                     className={`cf-arch-file-row ${selectedFileId === f.file_id ? 'is-selected' : ''}`}
-                    onClick={() => setSelectedFileId(f.file_id)}
+                    onClick={() => handleSelectFile(f.file_id)}
                   >
                     <div className="cf-arch-file-row-top">
                       <span className="cf-arch-file-name" title={f.file_path}>{f.file_path}</span>
@@ -540,14 +642,25 @@ export default function ArchitectureWorkspace({
                     {fileDetail ? fileDetail.file_path : 'File details'}
                   </h2>
                 </div>
-                {fileDetail?.first_chunk_id && (
-                  <button
-                    type="button"
-                    className="cf-btn cf-btn-secondary cf-btn-sm"
-                    onClick={handleToggleSourcePreview}
-                  >
-                    {isSourceOpen ? 'Hide source' : 'Inspect source'}
-                  </button>
+                {fileDetail && (
+                  <div className="cf-inline-actions">
+                    <button
+                      type="button"
+                      className={`cf-btn cf-btn-sm ${isImpactOpen ? 'cf-btn-primary' : 'cf-btn-secondary'}`}
+                      onClick={() => (isImpactOpen ? clearImpact() : runImpactAnalysis(impactDepth))}
+                    >
+                      {isImpactOpen ? 'Hide impact' : 'Analyze impact'}
+                    </button>
+                    {fileDetail.first_chunk_id && (
+                      <button
+                        type="button"
+                        className="cf-btn cf-btn-secondary cf-btn-sm"
+                        onClick={handleToggleSourcePreview}
+                      >
+                        {isSourceOpen ? 'Hide source' : 'Inspect source'}
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -662,7 +775,7 @@ export default function ArchitectureWorkspace({
                                 <button
                                   type="button"
                                   className="cf-arch-dep-btn"
-                                  onClick={() => setSelectedFileId(dep.file_id)}
+                                  onClick={() => handleSelectFile(dep.file_id)}
                                 >
                                   <span>{dep.file_path}</span>
                                   <span>→</span>
@@ -684,7 +797,7 @@ export default function ArchitectureWorkspace({
                                 <button
                                   type="button"
                                   className="cf-arch-dep-btn"
-                                  onClick={() => setSelectedFileId(dep.file_id)}
+                                  onClick={() => handleSelectFile(dep.file_id)}
                                 >
                                   <span>← {dep.file_path}</span>
                                   <span>{dep.file_role}</span>
@@ -718,4 +831,3 @@ export default function ArchitectureWorkspace({
     </div>
   );
 }
-

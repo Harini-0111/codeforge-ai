@@ -31,9 +31,31 @@ export default function ArchitectureGraph({
   onSelectFile,
   searchQuery,
   roleFilter,
+  impactData = null,
 }) {
   const [zoom, setZoom] = useState(1);
   const [connectedOnly, setConnectedOnly] = useState(true);
+
+  const impactMeta = useMemo(() => {
+    if (!impactData) return null;
+    const directIds = new Set((impactData.direct_dependents || []).map((d) => d.file_id));
+    const indirectIds = new Set((impactData.indirect_dependents || []).map((d) => d.file_id));
+    const testIds = new Set(
+      (impactData.related_tests || [])
+        .filter((t) => t.match_type === 'dependency_connected')
+        .map((t) => t.file_id),
+    );
+    const edgeKeys = new Set(
+      (impactData.impact_edges || []).map((e) => `${e.source}->${e.target}`),
+    );
+    return {
+      selectedId: impactData.selected_file?.file_id ?? selectedFileId,
+      directIds,
+      indirectIds,
+      testIds,
+      edgeKeys,
+    };
+  }, [impactData, selectedFileId]);
 
   const layout = useMemo(() => {
     const q = (searchQuery || '').trim().toLowerCase();
@@ -152,15 +174,34 @@ export default function ArchitectureGraph({
     <div className="cf-stack" style={{ gap: 'var(--space-3)' }}>
       <div className="cf-graph-toolbar">
         <div className="cf-graph-legend">
-          <span className="cf-graph-legend-item">
-            <span className="cf-legend-swatch is-out" /> Outgoing import
-          </span>
-          <span className="cf-graph-legend-item">
-            <span className="cf-legend-swatch is-in" /> Incoming importer
-          </span>
-          <span className="cf-graph-legend-item">
-            <span className="cf-legend-swatch is-entry" /> Entry point
-          </span>
+          {impactMeta ? (
+            <>
+              <span className="cf-graph-legend-item">
+                <span className="cf-legend-swatch is-direct" /> Direct dependent (d=1)
+              </span>
+              <span className="cf-graph-legend-item">
+                <span className="cf-legend-swatch is-indirect" /> Indirect dependent (d≥2)
+              </span>
+              <span className="cf-graph-legend-item">
+                <span className="cf-legend-swatch is-test" /> Connected test
+              </span>
+              <span className="cf-graph-legend-item">
+                <span className="cf-legend-swatch is-entry" /> Selected / entry
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="cf-graph-legend-item">
+                <span className="cf-legend-swatch is-out" /> Outgoing import
+              </span>
+              <span className="cf-graph-legend-item">
+                <span className="cf-legend-swatch is-in" /> Incoming importer
+              </span>
+              <span className="cf-graph-legend-item">
+                <span className="cf-legend-swatch is-entry" /> Entry point
+              </span>
+            </>
+          )}
         </div>
 
         <div className="cf-graph-controls">
@@ -234,6 +275,9 @@ export default function ArchitectureGraph({
               <marker id="cf-arrow-in" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                 <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--success-dot)" />
               </marker>
+              <marker id="cf-arrow-direct" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--warning-text)" />
+              </marker>
             </defs>
 
             {layout.activeColumns.map((col, idx) => (
@@ -248,6 +292,27 @@ export default function ArchitectureGraph({
             ))}
 
             {layout.visibleEdges.map((edge) => {
+              if (impactMeta) {
+                const key = `${edge.source}->${edge.target}`;
+                const inImpact = impactMeta.edgeKeys.has(key);
+                const isDirectEdge = inImpact && edge.target === impactMeta.selectedId;
+                const cls = `cf-graph-edge ${isDirectEdge ? 'is-impact-direct' : inImpact ? 'is-impact-indirect' : 'is-dimmed'}`;
+                const marker = isDirectEdge
+                  ? 'url(#cf-arrow-direct)'
+                  : inImpact
+                    ? 'url(#cf-arrow-out)'
+                    : 'url(#cf-arrow-default)';
+                return (
+                  <path
+                    key={edge.id}
+                    d={edgePath(edge)}
+                    className={cls}
+                    markerEnd={marker}
+                  >
+                    <title>{edge.import_raw}</title>
+                  </path>
+                );
+              }
               const isOut = Boolean(selectedFileId && edge.source === selectedFileId);
               const isIn = Boolean(selectedFileId && edge.target === selectedFileId);
               const isDim = Boolean(selectedFileId && !isOut && !isIn);
@@ -272,11 +337,25 @@ export default function ArchitectureGraph({
             {layout.visibleNodes.map((node) => {
               const pos = layout.posById.get(node.id);
               if (!pos) return null;
-              const isSelected = node.id === selectedFileId;
-              const isOut = layout.outgoingSet.has(node.id);
-              const isIn = layout.incomingSet.has(node.id);
-              const isDim = Boolean(selectedFileId && !isSelected && !isOut && !isIn);
-              const cls = `cf-graph-node ${isSelected ? 'is-selected' : ''} ${isOut ? 'is-outgoing' : ''} ${isIn ? 'is-incoming' : ''} ${isDim ? 'is-dimmed' : ''}`;
+              const isSelected = impactMeta ? node.id === impactMeta.selectedId : node.id === selectedFileId;
+              const isDirect = Boolean(impactMeta?.directIds.has(node.id));
+              const isIndirect = Boolean(impactMeta?.indirectIds.has(node.id));
+              const isConnectedTest = Boolean(impactMeta?.testIds.has(node.id));
+              const isOut = !impactMeta && layout.outgoingSet.has(node.id);
+              const isIn = !impactMeta && layout.incomingSet.has(node.id);
+              const isDim = impactMeta
+                ? (!isSelected && !isDirect && !isIndirect)
+                : Boolean(selectedFileId && !isSelected && !isOut && !isIn);
+              const cls = [
+                'cf-graph-node',
+                isSelected ? 'is-selected' : '',
+                isDirect ? 'is-impact-direct' : '',
+                isIndirect ? 'is-impact-indirect' : '',
+                isConnectedTest ? 'is-impact-test' : '',
+                isOut ? 'is-outgoing' : '',
+                isIn ? 'is-incoming' : '',
+                isDim ? 'is-dimmed' : '',
+              ].filter(Boolean).join(' ');
 
               return (
                 <g
@@ -285,7 +364,7 @@ export default function ArchitectureGraph({
                   transform={`translate(${pos.x}, ${pos.y})`}
                   role="button"
                   tabIndex={0}
-                  aria-label={`${node.file_path} (${node.file_role}, ${node.incoming_count} incoming, ${node.outgoing_count} outgoing)`}
+                  aria-label={`${node.file_path} (${node.file_role}, ${node.incoming_count} incoming, ${node.outgoing_count} outgoing${isDirect ? ', direct dependent' : isIndirect ? ', indirect dependent' : ''}${isConnectedTest ? ', dependency-connected test' : ''})`}
                   aria-pressed={isSelected}
                   onClick={() => onSelectFile(node.id)}
                   onKeyDown={(event) => {
@@ -297,9 +376,11 @@ export default function ArchitectureGraph({
                 >
                   <title>{node.file_path}</title>
                   <rect width={NODE_W} height={NODE_H} rx={8} className="cf-graph-node-rect" />
-                  {node.is_entry_point && (
+                  {isConnectedTest ? (
+                    <circle cx={NODE_W - 10} cy={10} r={3.5} className="cf-graph-test-dot" />
+                  ) : node.is_entry_point ? (
                     <circle cx={NODE_W - 10} cy={10} r={3} className="cf-graph-entry-dot" />
-                  )}
+                  ) : null}
                   <text x={10} y={19} className="cf-graph-node-label">
                     {truncateLabel(node.label, 21)}
                   </text>
