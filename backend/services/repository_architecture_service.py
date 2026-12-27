@@ -1097,4 +1097,3 @@ def explain_repository_architecture(
         referenced_files=referenced,
         model_used=MODEL_NAME,
     )
-

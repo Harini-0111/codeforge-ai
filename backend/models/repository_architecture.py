@@ -257,3 +257,78 @@ class ArchitectureExplainResponse(BaseModel):
     explanation: str
     referenced_files: list[str]
     model_used: str | None = None
+
+
+class ImpactEdgeRef(BaseModel):
+    source: int
+    target: int
+    import_raw: str
+
+
+class ImpactFileRef(BaseModel):
+    file_id: int
+    file_path: str
+    language: str
+    file_role: str
+    distance: int
+    classification: str  # "selected" | "direct" | "indirect"
+    is_test: bool = False
+    first_chunk_id: int | None = None
+    path: list[str] = Field(default_factory=list)
+    reason: str
+
+
+class ImpactTestItem(BaseModel):
+    file_id: int
+    file_path: str
+    language: str
+    match_type: str  # "dependency_connected" | "naming_candidate"
+    distance: int | None = None
+    path: list[str] = Field(default_factory=list)
+    reason: str
+
+
+class ImpactPathItem(BaseModel):
+    target_file_id: int
+    target_file_path: str
+    distance: int
+    classification: str
+    node_ids: list[int]
+    node_paths: list[str]
+
+
+class ImpactSummary(BaseModel):
+    direct_dependents_count: int
+    indirect_dependents_count: int
+    total_dependents_count: int
+    dependency_connected_tests_count: int
+    naming_candidate_tests_count: int
+    max_observed_depth: int
+    cycles_encountered: int
+    has_more_beyond_depth: bool
+    graph_total_files: int
+    graph_total_edges: int
+
+
+class ImpactCoverage(BaseModel):
+    python_ast_files: int
+    js_conservative_files: int
+    metadata_only_files: int
+    partial_or_error_files: int
+    total_unresolved_imports: int
+    index_truncated: bool
+
+
+class ImpactAnalysisResponse(BaseModel):
+    analysis_id: int
+    selected_file: ImpactFileRef
+    requested_depth: int
+    direct_dependents: list[ImpactFileRef]
+    indirect_dependents: list[ImpactFileRef]
+    related_tests: list[ImpactTestItem]
+    dependency_paths: list[ImpactPathItem]
+    impact_edges: list[ImpactEdgeRef]
+    summary: ImpactSummary
+    coverage: ImpactCoverage
+    warnings: list[str]
+    truncated: bool = False

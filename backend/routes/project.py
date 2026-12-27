@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from database import get_db
@@ -42,6 +42,7 @@ from models.repository_architecture import (
     ArchitectureExplainResponse,
     ArchitectureFileDetailResponse,
     ArchitectureOverviewResponse,
+    ImpactAnalysisResponse,
 )
 from services.repository_architecture_service import (
     ArchitectureAnalysisNotFoundError,
@@ -54,6 +55,12 @@ from services.repository_architecture_service import (
     get_architecture_dependencies,
     get_architecture_file_detail,
     get_architecture_overview,
+)
+from services.repository_impact_service import (
+    DEFAULT_IMPACT_DEPTH,
+    MAX_IMPACT_DEPTH,
+    MIN_IMPACT_DEPTH,
+    analyze_file_impact,
 )
 from services.embedding_service import EmbeddingProviderError
 from services.repository_index_service import (
@@ -310,6 +317,29 @@ def fetch_project_architecture_file(
         ArchitectureFileNotFoundError,
     ) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/api/projects/{analysis_id}/architecture/files/{file_id}/impact",
+    response_model=ImpactAnalysisResponse,
+)
+def fetch_project_architecture_file_impact(
+    analysis_id: int = Path(..., ge=1),
+    file_id: int = Path(..., ge=1),
+    depth: int = Query(default=DEFAULT_IMPACT_DEPTH, ge=MIN_IMPACT_DEPTH, le=MAX_IMPACT_DEPTH),
+    db: Session = Depends(get_db),
+) -> ImpactAnalysisResponse:
+    """Analyze direct, indirect, and test impact for a repository file via reverse BFS."""
+    try:
+        return analyze_file_impact(db, analysis_id, file_id, depth=depth)
+    except (
+        ArchitectureAnalysisNotFoundError,
+        ArchitectureIndexNotFoundError,
+        ArchitectureFileNotFoundError,
+    ) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get(
