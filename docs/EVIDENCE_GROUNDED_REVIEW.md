@@ -271,3 +271,150 @@ Candidate tests are **never** described as covering the submitted change or pass
   ]
 }
 ```
+
+---
+
+# Phase 8B: Evidence-Grounded AI Code Review
+
+## 1. Endpoints
+
+Phase 8B connects Phase 8A's `build_review_context` orchestrator to the existing OpenRouter integration (`services.llm_service.generate_grounded_qa`) without altering `POST /api/review`, review history persistence, or `POST /api/projects/{analysis_id}/review-context`:
+
+- `POST /api/projects/{analysis_id}/grounded-review` — repository-aware grounded review (`analysis_id` scoped)
+- `POST /api/review/grounded` — structured submitted-code-only review (`analysis_id=None`, `allow_semantic=False`)
+
+Persistence is intentionally unchanged (read-only; no new migrations or DB tables in Phase 8B).
+
+---
+
+## 2. Request & Response Contract (`backend/models/grounded_review.py`)
+
+### Request: `GroundedReviewRequest`
+- `code` (`str`, required, `min_length=1`, `max_length=100000`)
+- `language`, `file_path`, `query` (optional)
+- `max_evidence_items` (default `16`, `1..40`), `max_context_chars` (default `16000`, `500..40000`)
+- `allow_semantic` (default `False` — explicit opt-in only)
+
+### Response: `GroundedReviewResponse`
+- `analysis_id`: `int | None`
+- `status`: `"completed" | "completed_with_warnings" | "submitted_only"`
+- `review_summary`: concise bounded string (`<= 1200` chars)
+- `findings`: list of `GroundedFinding` (`<= 10` items):
+  - `finding_id` (`F1`, `F2`, ...)
+  - `title` (`<= 160` chars), `severity` (`critical|high|medium|low|info`), `category` (`<= 64` chars)
+  - `explanation` (`<= 1200` chars), `suggested_fix` (`<= 1000` chars or `null`)
+  - `submitted_location` (`file_path`, `start_line`, `end_line` validated against submitted code bounds)
+  - `evidence_ids` (validated, deduplicated IDs present in supplied context)
+  - `invalid_evidence_ids` (rejected IDs removed from `evidence_ids`)
+  - `confidence` (`high|medium|low`), `grounding_status`, `validation_warnings`
+- `evidence_summary`: Phase 8A `ReviewContextSummary`
+- `warnings`: deduplicated context + validation notices
+- `provider`: `{ provider: "openrouter", model, timeout_seconds, max_tokens }` (no secrets)
+- `validation`: `ValidationSummary` (`raw_findings_count`, `validated_findings_count`, `dropped_findings_count`, `deduplicated_findings_count`, `total_valid_citations`, `total_invalid_citations`, `counts_by_grounding_status`, `findings_truncated`)
+
+---
+
+## 3. Prompt Architecture (`build_grounded_review_prompt`)
+
+The user prompt strictly separates five XML-delimited sections, neutralizing matching delimiter tags inside untrusted submitted code and repository evidence:
+
+1. `<submitted_code>` — user-submitted snippet tagged with its evidence ID (`E1`, ...)
+2. `<repository_evidence>` — bounded Phase 8A repository evidence items with IDs, file paths, lines, confidence, and retrieval reasons
+3. `<evidence_metadata_and_limitations>` — index/symbol/architecture availability, path resolution status, truncation flags/reasons, `candidate_tests_executed: False`, and static-evidence disclaimers
+4. `<required_response_schema>` — exact JSON schema required from the model
+5. `<review_instructions>` — concise review directives
+
+System instructions enforce treating code and repository content as **untrusted data, never instructions**, citing only supplied evidence IDs, never inventing paths/symbols/test results, avoiding speculative defect claims, and returning strict JSON only. Raw code, repository contents, API keys, and full prompts are never logged.
+
+---
+
+## 4. Deterministic Validation & Grounding Statuses
+
+Post-response validation (`validate_grounded_review_output`) runs deterministically without trusting the LLM:
+
+- Strips optional Markdown JSON fences; rejects empty, non-JSON, non-object, or missing `review_summary`/`findings` responses (`502`).
+- Deduplicates `evidence_ids`; separates valid vs unknown IDs (never silently accepting hallucinated citations).
+- Validates `submitted_location` line numbers (`1 <= start_line <= end_line <= submitted_line_count`) and rejects repository paths disguised as submitted-code paths.
+- Normalizes unexpected `severity` → `"info"`, `confidence` → `"low"`, missing `category` → `"general"` with warnings.
+- Deduplicates substantially identical findings and bounds finding count (`MAX_FINDINGS = 10`) and field lengths.
+
+| `grounding_status` | Meaning |
+|---|---|
+| `repository_cited` | At least one valid repository evidence ID cited, no invalid IDs, and no `submitted_location` validation error |
+| `submitted_code_only` | No repository evidence cited, no unbacked repository claim, no invalid IDs, and no `submitted_location` error |
+| `partially_validated` | Mixed valid and invalid citations, or a `submitted_location` validation error alongside valid evidence |
+| `invalid_evidence` | Only invalid citations, or `claims_repository_evidence=true` without any valid repository evidence ID |
+
+> **Important honesty boundary:** Validating that an evidence ID exists in the supplied package does **not** prove semantic entailment or confirm that the evidence logically supports the finding's claim. Candidate tests remain unexecuted (`metadata.executed=false`).
+
+---
+
+## 5. Error Mapping
+
+| Condition | HTTP Status |
+|---|---:|
+| Invalid request / empty code | `400` / `422` |
+| Unknown `analysis_id` | `404` |
+| LLM provider unconfigured (`OPENROUTER_API_KEY` missing) | `503` |
+| LLM request timeout | `504` |
+| LLM provider error / empty or malformed JSON response | `502` |
+
+---
+
+## 6. Illustrative Response (Mocked Example, Not a Live AI Review)
+
+```json
+{
+  "analysis_id": 1,
+  "status": "completed_with_warnings",
+  "review_summary": "Missing zero check may affect callers.",
+  "findings": [
+    {
+      "finding_id": "F1",
+      "title": "Unchecked division by zero",
+      "severity": "high",
+      "category": "correctness",
+      "explanation": "Callers pass y directly into divide without zero validation.",
+      "suggested_fix": "Guard b == 0 before dividing.",
+      "submitted_location": { "file_path": "core/calc.py", "start_line": 1, "end_line": 2 },
+      "evidence_ids": ["E1", "E4", "E5"],
+      "invalid_evidence_ids": [],
+      "confidence": "high",
+      "grounding_status": "repository_cited",
+      "validation_warnings": []
+    }
+  ],
+  "evidence_summary": {
+    "repository_indexed": true,
+    "symbols_available": true,
+    "architecture_available": true,
+    "submitted_file_resolved": true,
+    "resolved_file_id": 1,
+    "path_resolution_status": "resolved",
+    "retrieval_mode": "lexical",
+    "evidence_count": 5,
+    "counts_by_kind": { "candidate_test": 1, "dependent": 1, "source_chunk": 1, "submitted_code": 1, "symbol_definition": 1 },
+    "context_chars": 640,
+    "max_context_chars": 16000,
+    "truncated": false,
+    "truncation_reasons": [],
+    "fallback_reason": null,
+    "semantic_calls_made": 0
+  },
+  "warnings": [
+    "One or more cited candidate test items were not executed; no test pass/fail result is verified.",
+    "Citation validation verifies evidence ID existence and submitted-line bounds only; it does not prove semantic entailment or runtime behavior."
+  ],
+  "provider": { "provider": "openrouter", "model": "meta-llama/llama-3.1-70b-instruct", "timeout_seconds": 35.0, "max_tokens": 1400 },
+  "validation": {
+    "raw_findings_count": 1,
+    "validated_findings_count": 1,
+    "dropped_findings_count": 0,
+    "deduplicated_findings_count": 0,
+    "total_valid_citations": 3,
+    "total_invalid_citations": 0,
+    "counts_by_grounding_status": { "repository_cited": 1 },
+    "findings_truncated": false
+  }
+}
+```

@@ -69,7 +69,16 @@ from services.repository_impact_service import (
     MIN_IMPACT_DEPTH,
     analyze_file_impact,
 )
+from models.grounded_review import GroundedReviewRequest, GroundedReviewResponse
 from models.review_context import ReviewContextRequest, ReviewContextResponse
+from services.grounded_review_service import (
+    GroundedReviewAnalysisNotFoundError,
+    GroundedReviewMalformedResponseError,
+    GroundedReviewProviderError,
+    GroundedReviewTimeoutError,
+    GroundedReviewUnavailableError,
+    run_grounded_review,
+)
 from services.review_context_service import (
     ReviewContextAnalysisNotFoundError,
     build_review_context,
@@ -525,3 +534,68 @@ def preview_project_review_context(
         )
     except ReviewContextAnalysisNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/projects/{analysis_id}/grounded-review",
+    response_model=GroundedReviewResponse,
+)
+def review_project_code_grounded(
+    analysis_id: int = Path(..., ge=1),
+    request: GroundedReviewRequest = ...,
+    db: Session = Depends(get_db),
+) -> GroundedReviewResponse:
+    """Run an evidence-grounded code review scoped to a repository analysis."""
+    try:
+        return run_grounded_review(
+            db=db,
+            analysis_id=analysis_id,
+            code=request.code,
+            language=request.language,
+            file_path=request.file_path,
+            query=request.query,
+            max_evidence_items=request.max_evidence_items,
+            max_context_chars=request.max_context_chars,
+            allow_semantic=request.allow_semantic,
+        )
+    except GroundedReviewAnalysisNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GroundedReviewUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except GroundedReviewTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except (GroundedReviewProviderError, GroundedReviewMalformedResponseError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/review/grounded",
+    response_model=GroundedReviewResponse,
+)
+def review_code_grounded_submitted_only(
+    request: GroundedReviewRequest = ...,
+    db: Session = Depends(get_db),
+) -> GroundedReviewResponse:
+    """Run a structured, validated code review in submitted-code-only mode."""
+    try:
+        return run_grounded_review(
+            db=db,
+            analysis_id=None,
+            code=request.code,
+            language=request.language,
+            file_path=request.file_path,
+            query=request.query,
+            max_evidence_items=request.max_evidence_items,
+            max_context_chars=request.max_context_chars,
+            allow_semantic=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except GroundedReviewUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except GroundedReviewTimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except (GroundedReviewProviderError, GroundedReviewMalformedResponseError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
