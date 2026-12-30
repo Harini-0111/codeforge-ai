@@ -69,6 +69,11 @@ from services.repository_impact_service import (
     MIN_IMPACT_DEPTH,
     analyze_file_impact,
 )
+from models.review_context import ReviewContextRequest, ReviewContextResponse
+from services.review_context_service import (
+    ReviewContextAnalysisNotFoundError,
+    build_review_context,
+)
 from services.repository_symbol_service import (
     DEFAULT_SEARCH_LIMIT,
     MAX_SEARCH_LIMIT,
@@ -493,4 +498,30 @@ def fetch_project_symbol_references(
         ArchitectureIndexNotFoundError,
         SymbolNotFoundError,
     ) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/api/projects/{analysis_id}/review-context",
+    response_model=ReviewContextResponse,
+)
+def preview_project_review_context(
+    analysis_id: int = Path(..., ge=1),
+    request: ReviewContextRequest = ...,
+    db: Session = Depends(get_db),
+) -> ReviewContextResponse:
+    """Assemble a read-only, bounded evidence package for a submitted code review."""
+    try:
+        return build_review_context(
+            db=db,
+            analysis_id=analysis_id,
+            code=request.code,
+            language=request.language,
+            file_path=request.file_path,
+            query=request.query,
+            max_evidence_items=request.max_evidence_items,
+            max_context_chars=request.max_context_chars,
+            allow_semantic=request.allow_semantic,
+        )
+    except ReviewContextAnalysisNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
