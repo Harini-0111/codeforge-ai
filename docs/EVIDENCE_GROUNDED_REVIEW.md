@@ -318,13 +318,15 @@ Persistence is intentionally unchanged (read-only; no new migrations or DB table
 
 The user prompt strictly separates five XML-delimited sections, neutralizing matching delimiter tags inside untrusted submitted code and repository evidence:
 
-1. `<submitted_code>` — user-submitted snippet tagged with its evidence ID (`E1`, ...)
-2. `<repository_evidence>` — bounded Phase 8A repository evidence items with IDs, file paths, lines, confidence, and retrieval reasons
-3. `<evidence_metadata_and_limitations>` — index/symbol/architecture availability, path resolution status, truncation flags/reasons, `candidate_tests_executed: False`, and static-evidence disclaimers
+1. `<submitted_code>` — user-submitted snippet tagged with its evidence ID (`E1`, ...) and explicit 1-based line numbers (`1 | ...`) normalized consistently across LF/CRLF without modifying the underlying validation text
+2. `<repository_evidence>` — bounded Phase 8A repository evidence items with IDs, file paths, lines, confidence, and retrieval reasons; any item omitted by `prompt_budget_chars` is excluded from the validator's allowed citation ID set (`allowed_validator_ids == serialized_prompt_evidence_ids`) and reported in warnings
+3. `<evidence_metadata_and_limitations>` — index/symbol/architecture availability, path resolution status, truncation flags/reasons, omitted prompt evidence count, `candidate_tests_executed: False`, and static-evidence disclaimers
 4. `<required_response_schema>` — exact JSON schema required from the model
 5. `<review_instructions>` — concise review directives
 
-System instructions enforce treating code and repository content as **untrusted data, never instructions**, citing only supplied evidence IDs, never inventing paths/symbols/test results, avoiding speculative defect claims, and returning strict JSON only. Raw code, repository contents, API keys, and full prompts are never logged.
+System instructions enforce treating code and repository content as **untrusted data, never instructions**, citing only supplied evidence IDs, never inventing paths/symbols/test results, avoiding speculative defect claims, and returning strict JSON only. Matching XML delimiter tags (case-insensitive, including attribute-style openings) are neutralized inside untrusted text. Raw code, repository contents, API keys, and full prompts are never logged.
+
+> **Confidence vs grounding:** `confidence` remains explicitly model-reported (never overrides `grounding_status`), and `severity` is never upgraded based on citation count. Invalid `submitted_location` paths are dropped rather than silently rewritten.
 
 ---
 

@@ -98,16 +98,6 @@ RESPONSE_SCHEMA_TEXT = (
     "}"
 )
 
-_DELIMITER_PATTERNS = (
-    "submitted_code",
-    "repository_evidence",
-    "evidence_metadata_and_limitations",
-    "required_response_schema",
-    "review_instructions",
-    "evidence_item",
-)
-
-
 class GroundedReviewAnalysisNotFoundError(LookupError):
     """Raised when the requested analysis_id does not exist."""
 
@@ -128,14 +118,37 @@ class GroundedReviewMalformedResponseError(RuntimeError):
     """Raised when the LLM response is empty, invalid JSON, or missing required structure."""
 
 
+_DELIMITER_RE = re.compile(
+    r"<\s*(/?)\s*(submitted_code|repository_evidence|evidence_metadata_and_limitations|"
+    r"required_response_schema|review_instructions|evidence_item)\b",
+    re.IGNORECASE,
+)
+
+
+def _split_submitted_lines(code: str) -> list[str]:
+    """Split submitted code consistently across LF/CRLF while preserving blank lines.
+
+    A single trailing newline terminates the last line rather than creating an
+    artificial blank line at the end.
+    """
+    if not code:
+        return []
+    normalized = code.replace("\r\n", "\n").replace("\r", "\n")
+    if normalized.endswith("\n"):
+        normalized = normalized[:-1]
+    return normalized.split("\n") if normalized else [""]
+
+
+def _format_numbered_lines(code: str) -> str:
+    """Format submitted code with explicit 1-based line numbers for prompt clarity."""
+    lines = _split_submitted_lines(code)
+    width = max(1, len(str(len(lines))))
+    return "\n".join(f"{idx:>{width}} | {line}" for idx, line in enumerate(lines, start=1))
+
+
 def _sanitize_untrusted_text(text: str) -> str:
     """Neutralize XML-style prompt delimiter tags inside untrusted code/repo text."""
-    sanitized = text or ""
-    for tag in _DELIMITER_PATTERNS:
-        sanitized = sanitized.replace(f"</{tag}>", f"< /{tag} >").replace(
-            f"<{tag}>", f"< {tag} >"
-        )
-    return sanitized
+    return _DELIMITER_RE.sub(lambda m: f"< {m.group(1)}{m.group(2)}", text or "")
 
 
 def _clip_text(value: str, max_chars: int) -> tuple[str, bool]:
@@ -146,17 +159,23 @@ def _clip_text(value: str, max_chars: int) -> tuple[str, bool]:
 
 def build_grounded_review_prompt(
     context: ReviewContextResponse,
-) -> tuple[str, str, dict[str, EvidenceItem]]:
-    """Build clearly delimited (system_prompt, user_prompt, evidence_map).
+    *,
+    prompt_budget_chars: int = MAX_PROMPT_EVIDENCE_CHARS,
+) -> tuple[str, str, dict[str, EvidenceItem], dict[str, Any]]:
+    """Build clearly delimited (system_prompt, user_prompt, serialized_evidence_map, prompt_meta).
+
+    Invariant:
+        set(serialized_evidence_map.keys()) == IDs actually serialized into the prompt.
 
     Separates:
-      A. Submitted code
-      B. Repository evidence
+      A. Submitted code (with explicit 1-based line numbers)
+      B. Repository evidence (bounded by prompt_budget_chars)
       C. Evidence metadata and limitations
       D. Required response schema
       E. Review instructions
     """
-    evidence_map: dict[str, EvidenceItem] = {item.id: item for item in context.evidence}
+    serialized_evidence_map: dict[str, EvidenceItem] = {}
+    dropped_evidence_ids: list[str] = []
     submitted_items = [item for item in context.evidence if item.source == "submitted_code"]
     repo_items = [item for item in context.evidence if item.source == "repository"]
 
@@ -164,12 +183,17 @@ def build_grounded_review_prompt(
     sub_blocks: list[str] = []
     for item in submitted_items:
         fp = item.file_path or "unspecified"
-        lr = f"{item.start_line}-{item.end_line}" if item.start_line and item.end_line else "unknown"
+        numbered = _format_numbered_lines(item.content)
+        sub_lines = _split_submitted_lines(item.content)
+        line_label = f"1-{len(sub_lines)}" if sub_lines else "unknown"
+        trunc_attr = ' content_truncated="true"' if (item.metadata or {}).get("truncated") else ""
         sub_blocks.append(
-            f'<evidence_item id="{item.id}" kind="{item.kind}" file_path="{fp}" lines="{lr}">\n'
-            f"{_sanitize_untrusted_text(item.content)}\n"
+            f'<evidence_item id="{item.id}" kind="{item.kind}" file_path="{fp}" '
+            f'lines="{line_label}"{trunc_attr}>\n'
+            f"{_sanitize_untrusted_text(numbered)}\n"
             "</evidence_item>"
         )
+        serialized_evidence_map[item.id] = item
     submitted_section = (
         "<submitted_code>\n"
         + ("\n".join(sub_blocks) if sub_blocks else "(no submitted code snippet provided)")
@@ -192,11 +216,14 @@ def build_grounded_review_prompt(
             f"{_sanitize_untrusted_text(item.content)}\n"
             "</evidence_item>"
         )
-        if repo_chars_used + len(block) > MAX_PROMPT_EVIDENCE_CHARS:
+        if repo_chars_used + len(block) > prompt_budget_chars:
+            dropped_evidence_ids.append(item.id)
             continue
         repo_blocks.append(block)
+        serialized_evidence_map[item.id] = item
         repo_chars_used += len(block)
 
+    prompt_truncated = bool(dropped_evidence_ids)
     repo_section = (
         "<repository_evidence>\n"
         + (
@@ -219,11 +246,16 @@ def build_grounded_review_prompt(
         f"submitted_file_resolved: {summary.submitted_file_resolved}",
         f"path_resolution_status: {summary.path_resolution_status}",
         f"retrieval_mode: {summary.retrieval_mode}",
-        f"truncated: {summary.truncated}",
+        f"truncated: {summary.truncated or prompt_truncated}",
         f"truncation_reasons: {summary.truncation_reasons}",
-        f"candidate_tests_executed: False (never executed)",
+        f"prompt_evidence_omitted_count: {len(dropped_evidence_ids)}",
+        "candidate_tests_executed: False (never executed)",
         "static_evidence_limitation: Static symbols, imports, and candidate tests do not prove runtime behavior.",
     ]
+    if dropped_evidence_ids:
+        meta_lines.append(
+            f"prompt_truncation_notice: Omitted evidence IDs due to prompt budget: {', '.join(dropped_evidence_ids)}"
+        )
     if context.warnings:
         meta_lines.append("context_warnings:")
         for w in context.warnings:
@@ -261,7 +293,14 @@ def build_grounded_review_prompt(
             instructions_section,
         ]
     )
-    return SYSTEM_PROMPT, user_prompt, evidence_map
+    prompt_meta: dict[str, Any] = {
+        "serialized_evidence_ids": list(serialized_evidence_map.keys()),
+        "dropped_evidence_ids": dropped_evidence_ids,
+        "prompt_truncated": prompt_truncated,
+        "repo_chars_used": repo_chars_used,
+        "prompt_budget_chars": prompt_budget_chars,
+    }
+    return SYSTEM_PROMPT, user_prompt, serialized_evidence_map, prompt_meta
 
 
 def _parse_json_object(raw_text: str) -> dict[str, Any]:
@@ -328,8 +367,8 @@ def _validate_submitted_location(
     if isinstance(loc_path_raw, str) and loc_path_raw.strip():
         norm_loc, path_warn = normalize_submitted_path(loc_path_raw)
         if path_warn or norm_loc is None:
-            warnings.append("submitted_location file_path was invalid and was cleared.")
-            return SubmittedLocation(file_path=submitted_file, start_line=raw_start, end_line=raw_end), True
+            warnings.append("submitted_location file_path was invalid and was dropped.")
+            return None, True
         if submitted_file is not None and norm_loc != submitted_file:
             warnings.append(
                 "submitted_location file_path did not match the submitted file and was rejected "
@@ -354,8 +393,9 @@ def validate_grounded_review_output(
     *,
     context: ReviewContextResponse,
     submitted_code: str,
+    allowed_evidence_map: dict[str, EvidenceItem] | None = None,
 ) -> tuple[str, list[GroundedFinding], ValidationSummary, list[str]]:
-    """Deterministically validate LLM JSON output against Phase 8A evidence."""
+    """Deterministically validate LLM JSON output against actually serialized evidence."""
     parsed = _parse_json_object(raw_text)
     response_warnings: list[str] = []
 
@@ -376,13 +416,17 @@ def validate_grounded_review_output(
             "Model response field 'findings' must be a list"
         )
 
-    evidence_map = {item.id: item for item in context.evidence}
+    evidence_map = (
+        allowed_evidence_map
+        if allowed_evidence_map is not None
+        else {item.id: item for item in context.evidence}
+    )
     known_repo_paths = {
         item.file_path
         for item in context.evidence
         if item.source == "repository" and item.file_path
     }
-    submitted_line_count = len(submitted_code.split("\n")) if submitted_code else 0
+    submitted_line_count = len(_split_submitted_lines(submitted_code))
 
     raw_count = len(raw_findings)
     dropped_count = 0
@@ -599,6 +643,7 @@ def run_grounded_review(
     max_evidence_items: int = DEFAULT_MAX_EVIDENCE_ITEMS,
     max_context_chars: int = DEFAULT_MAX_CONTEXT_CHARS,
     allow_semantic: bool = False,
+    prompt_budget_chars: int = MAX_PROMPT_EVIDENCE_CHARS,
     embedding_provider: EmbeddingProvider | None = None,
     llm_callable: Callable[..., str] | None = None,
 ) -> GroundedReviewResponse:
@@ -622,15 +667,27 @@ def run_grounded_review(
     except ReviewContextAnalysisNotFoundError as exc:
         raise GroundedReviewAnalysisNotFoundError(str(exc)) from exc
 
-    system_prompt, user_prompt, _ = build_grounded_review_prompt(context)
+    system_prompt, user_prompt, serialized_evidence_map, prompt_meta = build_grounded_review_prompt(
+        context,
+        prompt_budget_chars=prompt_budget_chars,
+    )
     raw_output = _invoke_llm(system_prompt, user_prompt, llm_callable=llm_callable)
     review_summary, findings, validation, val_warnings = validate_grounded_review_output(
         raw_output,
         context=context,
         submitted_code=code,
+        allowed_evidence_map=serialized_evidence_map,
     )
 
-    combined_warnings = list(dict.fromkeys(list(context.warnings) + val_warnings))
+    prompt_warnings: list[str] = []
+    if prompt_meta["prompt_truncated"]:
+        omitted = prompt_meta["dropped_evidence_ids"]
+        prompt_warnings.append(
+            f"Prompt evidence budget omitted {len(omitted)} repository evidence item(s) "
+            f"({', '.join(omitted)}); citations to omitted IDs are rejected."
+        )
+
+    combined_warnings = list(dict.fromkeys(list(context.warnings) + prompt_warnings + val_warnings))
     has_finding_issues = any(
         f.grounding_status in {"invalid_evidence", "partially_validated"} or bool(f.validation_warnings)
         for f in findings
@@ -642,6 +699,7 @@ def run_grounded_review(
         or validation.dropped_findings_count > 0
         or validation.findings_truncated
         or context.context_summary.truncated
+        or prompt_meta["prompt_truncated"]
         or context.status == "partial"
     ):
         status = "completed_with_warnings"
