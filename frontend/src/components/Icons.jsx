@@ -202,3 +202,12 @@ export function SymbolIcon(props) {
     </IconBase>
   );
 }
+
+export function ShieldCheckIcon(props) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" />
+      <polyline points="9 12 11 14 15 10" />
+    </IconBase>
+  );
+}

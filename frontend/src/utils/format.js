@@ -79,3 +79,14 @@ export function formatSourceTypeBadge(sourceType) {
   }
   return 'Local';
 }
+
+export function splitSubmittedLines(code) {
+  if (!code) {
+    return [];
+  }
+  let normalized = code.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (normalized.endsWith('\n')) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized ? normalized.split('\n') : [''];
+}

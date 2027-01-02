@@ -9,6 +9,7 @@ import {
   NetworkIcon,
   OverviewIcon,
   SearchIcon,
+  ShieldCheckIcon,
   SymbolIcon,
 } from './Icons';
 
@@ -46,6 +47,14 @@ export default function CommandPalette({
         meta: 'Open the code review editor',
         Icon: CodeIcon,
         run: () => onNavigate('review'),
+      },
+      {
+        id: 'nav-grounded',
+        group: 'Navigation',
+        label: 'Open Grounded Review',
+        meta: 'Review code against repository evidence and citations',
+        Icon: ShieldCheckIcon,
+        run: () => onNavigate('grounded'),
       },
       {
         id: 'nav-projects',

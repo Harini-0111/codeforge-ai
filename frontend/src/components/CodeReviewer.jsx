@@ -11,6 +11,7 @@ import {
 import '../styles/workspace.css';
 
 const OverviewWorkspace = lazy(() => import('./OverviewWorkspace'));
+const GroundedReviewWorkspace = lazy(() => import('./GroundedReviewWorkspace'));
 const ProjectsWorkspace = lazy(() => import('./ProjectsWorkspace'));
 const ArchitectureWorkspace = lazy(() => import('./ArchitectureWorkspace'));
 const SymbolsWorkspace = lazy(() => import('./SymbolsWorkspace'));
@@ -27,6 +28,10 @@ const VIEW_META = {
   review: {
     title: 'Code Review',
     subtitle: 'Submit code snippets for structured AI-assisted review',
+  },
+  grounded: {
+    title: 'Grounded Review',
+    subtitle: 'Evidence-grounded code review with citation validation and repository context',
   },
   projects: {
     title: 'Projects',
@@ -86,6 +91,26 @@ export default function CodeReviewer() {
   const [isLoading, setIsLoading] = useState(false);
   const [review, setReview] = useState(null);
   const [error, setError] = useState('');
+
+  // Grounded review workspace state (kept in memory across workspace switches; never persisted to localStorage)
+  const [groundedState, setGroundedState] = useState({
+    code: '',
+    language: '',
+    filePath: '',
+    query: '',
+    maxEvidenceItems: 16,
+    maxContextChars: 16000,
+    allowSemantic: false,
+    useStandalone: true,
+    reviewStatus: 'idle',
+    response: null,
+    error: '',
+    selectedFindingId: null,
+    severityFilter: 'all',
+    groundingFilter: 'all',
+    evidenceDetailsState: { status: 'idle', data: null, error: '' },
+    sourcePreviewState: { status: 'idle', data: null, error: '' },
+  });
 
   // History state
   const [history, setHistory] = useState([]);
@@ -422,6 +447,33 @@ export default function CodeReviewer() {
           onSubmit={handleReviewSubmit}
           onClear={handleClearReview}
         />
+      )}
+
+      {activeView === 'grounded' && (
+        <Suspense fallback={<div className="cf-alert cf-alert-info" role="status">Loading grounded review...</div>}>
+          <GroundedReviewWorkspace
+            state={groundedState}
+            onStateChange={setGroundedState}
+            activeAnalysis={activeAnalysis}
+            projectHistory={projectHistory}
+            isProjectHistoryLoading={isProjectHistoryLoading}
+            apiBaseUrl={API_BASE_URL}
+            onSelectProject={handleProjectHistorySelect}
+            onOpenProjects={() => setActiveView('projects')}
+            onOpenInArchitecture={(fileId, openImpact = false) => {
+              if (activeAnalysis?.id && fileId) {
+                setArchitectureTarget({
+                  analysisId: activeAnalysis.id,
+                  fileId,
+                  openImpact: Boolean(openImpact),
+                  nonce: Date.now(),
+                });
+              }
+              setActiveView('architecture');
+            }}
+            onOpenInSymbols={() => setActiveView('symbols')}
+          />
+        </Suspense>
       )}
 
       {activeView === 'projects' && (
